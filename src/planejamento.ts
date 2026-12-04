@@ -120,13 +120,18 @@ export function detectarFixas() {
 // ---------- histórico ----------
 function rendaMedia(): number {
   const meses = mesesFechados(3);
+  // média só dos meses que têm renda: mês sem salário no extrato (conta ainda não conectada) não puxa para baixo.
+  // Crédito em cartão (fatura preenchida) é estorno, não renda.
   const r = db
     .prepare(
-      `SELECT COALESCE(SUM(valor),0) total FROM transacoes
-       WHERE tipo = 'receita' AND data BETWEEN ? AND ? AND categoria NOT IN (${FORA_DA_RENDA.map(() => "?").join(",")})`,
+      `SELECT COALESCE(AVG(total),0) media FROM (
+         SELECT SUM(valor) total FROM transacoes
+         WHERE tipo = 'receita' AND fatura IS NULL AND data BETWEEN ? AND ?
+           AND categoria NOT IN (${FORA_DA_RENDA.map(() => "?").join(",")})
+         GROUP BY substr(data, 1, 7))`,
     )
-    .get(meses[0].inicio, meses[2].fim, ...FORA_DA_RENDA) as { total: number };
-  return r.total / 3;
+    .get(meses[0].inicio, meses[2].fim, ...FORA_DA_RENDA) as { media: number };
+  return r.media;
 }
 
 /** Média mensal do gasto VARIÁVEL por categoria (sem as fixas) nos últimos 3 meses fechados. */
