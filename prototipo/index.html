@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Meu Assessor — protótipo</title>
+<style>
+:root{--bg:#f5f6f8;--card:#fff;--tx:#17202a;--mut:#667085;--bd:#e4e7ec;--ac:#0f766e;--warn:#b45309;--bad:#b42318}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1316;--card:#181e23;--tx:#e8edf2;--mut:#98a2b3;--bd:#2a323a;--ac:#2dd4bf;--warn:#fbbf24;--bad:#f97066}}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--tx);font:14px/1.45 system-ui,Segoe UI,sans-serif;padding:16px;max-width:1040px;margin:auto}
+header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+h1{font-size:20px}h2{font-size:14px;margin-bottom:12px}
+.demo{color:var(--warn);border:1px solid var(--warn);border-radius:99px;padding:2px 10px;font-size:12px}
+nav{display:flex;gap:6px;margin-bottom:14px}
+nav button{border:1px solid var(--bd);background:var(--card);color:var(--tx);padding:7px 14px;border-radius:8px;cursor:pointer;font:inherit}
+nav button[aria-selected=true]{background:var(--ac);border-color:var(--ac);color:var(--card)}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));margin-bottom:12px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:16px;margin-bottom:12px}
+.grid .card{margin:0}
+.mut{color:var(--mut);font-size:12px}.big{font-size:24px;font-weight:650}
+.lin{margin-bottom:12px}.lin div:first-child{display:flex;justify-content:space-between;gap:8px;margin-bottom:4px}
+.barra{height:8px;background:var(--bd);border-radius:99px;overflow:hidden}.barra i{display:block;height:100%;background:var(--ac)}
+table{width:100%;border-collapse:collapse}td,th{padding:8px 6px;border-bottom:1px solid var(--bd);text-align:left}
+td:last-child,th:last-child{text-align:right;white-space:nowrap}
+select{background:var(--card);color:var(--tx);border:1px solid var(--bd);border-radius:6px;padding:3px;font:inherit;max-width:130px}
+section[hidden]{display:none}.rolar{overflow-x:auto}
+</style>
+</head>
+<body>
+<header><h1>Meu Assessor</h1><span class="demo">protótipo · dados inventados</span></header>
+<nav>
+<button data-aba="visao" aria-selected="true">Visão geral</button>
+<button data-aba="trans">Transações</button>
+<button data-aba="agenda">Agenda</button>
+</nav>
+
+<section id="visao">
+<div class="grid">
+<div class="card"><div class="mut">Posso gastar até o fim do mês</div><div class="big" id="livre"></div><div class="mut" id="dia"></div></div>
+<div class="card"><div class="mut">Renda do mês</div><div class="big">R$ 6.000,00</div><div class="mut">meta de poupança: R$ 900,00</div></div>
+<div class="card"><div class="mut">Despesas fixas</div><div class="big" id="fixas"></div><div class="mut">reservadas no plano</div></div>
+</div>
+<div class="card"><h2>Orçamento por categoria</h2><div id="orc"></div></div>
+<div class="card"><h2>Próximas contas</h2><table id="contas"></table></div>
+</section>
+
+<section id="trans" hidden><div class="card rolar"><h2>Últimas transações</h2><table id="tab"></table><p class="mut" id="aviso">Troque uma categoria para simular a correção que vira regra.</p></div></section>
+
+<section id="agenda" hidden><div class="card"><h2>Compromissos e lembretes</h2><table>
+<tr><td>Hoje 18:00<br><span class="mut">Lembrete</span></td><td>Pagar internet</td></tr>
+<tr><td>Amanhã 09:30<br><span class="mut">Google Agenda</span></td><td>Reunião de exemplo</td></tr>
+<tr><td>Sexta 15:00<br><span class="mut">Google Agenda</span></td><td>Dentista</td></tr>
+</table></div></section>
+
+<script>
+const brl=v=>v.toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
+const orc=[["mercado",640,900],["alimentação",430,500],["transporte",180,350],["lazer",310,300],["compras",120,400]];
+const fixas=[["Aluguel","10/12",1500],["Internet","15/12",110],["Academia","20/12",99]];
+const limite=orc.reduce((s,o)=>s+o[2],0),gasto=orc.reduce((s,o)=>s+o[1],0);
+const $=id=>document.getElementById(id);
+$("livre").textContent=brl(limite-gasto);
+$("dia").textContent=brl((limite-gasto)/27)+" por dia (27 dias)";
+$("fixas").textContent=brl(fixas.reduce((s,f)=>s+f[2],0));
+$("orc").innerHTML=orc.map(([n,g,l])=>{const p=g/l*100,c=p>=100?"var(--bad)":p>=80?"var(--warn)":"var(--ac)";
+return `<div class="lin"><div><span>${n}${p>=100?" · estourou":p>=80?" · atenção":""}</span><span class="mut">${brl(g)} de ${brl(l)}</span></div><div class="barra"><i style="width:${Math.min(p,100)}%;background:${c}"></i></div></div>`}).join("");
+$("contas").innerHTML=fixas.map(([n,d,v])=>`<tr><td>${d}</td><td>${n}</td><td>${brl(v)}</td></tr>`).join("");
+const cats=orc.map(o=>o[0]).concat("transferências","outros");
+const tr=[["03/12","Supermercado Exemplo","mercado",182.4],["03/12","App de corrida","transporte",23.9],["02/12","Lanchonete Modelo","alimentação",41],["02/12","Pix para pessoa","transferências",150],["01/12","Cinema Exemplo","lazer",64]];
+$("tab").innerHTML="<tr><th>Data</th><th>Descrição</th><th>Categoria</th><th>Valor</th></tr>"+tr.map(([d,n,c,v])=>`<tr><td>${d}</td><td>${n}</td><td><select aria-label="Categoria de ${n}">${cats.map(x=>`<option${x===c?" selected":""}>${x}</option>`).join("")}</select></td><td>${brl(v)}</td></tr>`).join("");
+$("tab").onchange=e=>$("aviso").textContent=`Regra aprendida (simulação): próximos lançamentos iguais vão para "${e.target.value}".`;
+document.querySelector("nav").onclick=e=>{const a=e.target.dataset.aba;if(!a)return;
+document.querySelectorAll("nav button").forEach(b=>b.setAttribute("aria-selected",b===e.target));
+document.querySelectorAll("section").forEach(s=>s.hidden=s.id!==a)};
+</script>
+</body>
+</html>

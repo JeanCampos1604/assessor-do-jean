@@ -163,7 +163,7 @@ export function gerarPlano(p: { renda?: number; meta_poupanca?: number; meta_pou
   const totalHist = [...hist.values()].reduce((s, v) => s + v, 0);
   const avisos: string[] = [];
   if (livre <= 0) avisos.push("As fixas + a meta de poupança já consomem toda a renda. Reveja fixas ou reduza a meta.");
-  if (!fixas.itens.length) avisos.push("Nenhuma despesa fixa cadastrada — rode detectar_despesas_fixas antes.");
+  if (!fixas.itens.length) avisos.push("Nenhuma despesa fixa cadastrada. Marque as que são fixas de verdade antes de fechar o plano.");
   if (!hist.size) avisos.push("Ainda não há histórico de gastos variáveis (3 meses); limites distribuídos por padrão.");
 
   // Se o histórico cabe no livre, mantém e sobra folga; se não cabe, corta proporcionalmente.
