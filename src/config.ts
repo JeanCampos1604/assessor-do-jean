@@ -14,7 +14,7 @@ export const config = {
   tz: opt("TZ", "America/Sao_Paulo"),
 
   anthropic: {
-    apiKey: req("ANTHROPIC_API_KEY"),
+    apiKey: opt("ANTHROPIC_API_KEY"), // ainda usada pela conversa (agente.ts)
     baseUrl: opt("ANTHROPIC_BASE_URL", "https://api.anthropic.com").replace(/\/$/, ""),
     model: opt("CLAUDE_MODEL", "claude-haiku-5-5"),
     // modelo mais forte para relatórios semanais / análises
