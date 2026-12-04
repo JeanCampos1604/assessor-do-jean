@@ -82,6 +82,18 @@ CREATE TABLE IF NOT EXISTS parametros (
 // migração: coluna com a categoria original do banco (dica para o classificador)
 const colunas = (db.prepare("PRAGMA table_info(transacoes)").all() as { name: string }[]).map((c) => c.name);
 if (!colunas.includes("categoria_banco")) db.exec("ALTER TABLE transacoes ADD COLUMN categoria_banco TEXT");
+if (!colunas.includes("conta_id")) db.exec("ALTER TABLE transacoes ADD COLUMN conta_id TEXT");
+if (!colunas.includes("fatura")) db.exec("ALTER TABLE transacoes ADD COLUMN fatura TEXT"); // mês da fatura do cartão (YYYY-MM)
+if (!colunas.includes("pendente")) db.exec("ALTER TABLE transacoes ADD COLUMN pendente INTEGER NOT NULL DEFAULT 0");
+
+// última foto das contas e investimentos informada pela Pluggy
+db.exec(`
+CREATE TABLE IF NOT EXISTS contas (
+  id TEXT PRIMARY KEY, nome TEXT NOT NULL, tipo TEXT NOT NULL, saldo REAL,
+  limite REAL, disponivel REAL, atualizado TEXT
+);
+CREATE TABLE IF NOT EXISTS investimentos (id TEXT PRIMARY KEY, nome TEXT NOT NULL, saldo REAL NOT NULL, atualizado TEXT);
+`);
 
 export function getParam(nome: string): string | undefined {
   return (db.prepare("SELECT valor FROM parametros WHERE nome = ?").get(nome) as { valor: string } | undefined)?.valor;

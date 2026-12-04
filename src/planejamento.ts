@@ -4,7 +4,7 @@ import { db, chaveDescricao, getParam, setParam } from "./db.ts";
 import { agoraLocal, brl } from "./util.ts";
 
 // Categorias que não são "consumo" (evita dupla contagem e distorção)
-const FORA_DO_CONSUMO = ["pagamento de fatura", "investimentos", "a classificar"];
+const FORA_DO_CONSUMO = ["transferências", "pagamento de fatura", "investimentos", "a classificar"];
 const FORA_DA_RENDA = ["transferências", "pagamento de fatura", "investimentos", "a classificar"];
 
 // ---------- datas ----------

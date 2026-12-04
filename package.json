@@ -4,14 +4,17 @@
   "private": true,
   "description": "Assistente pessoal no WhatsApp (Evolution API) com Claude: finanças (Open Finance via MeuPluggy), Google Agenda e lembretes.",
   "type": "module",
-  "engines": { "node": ">=22.13" },
+  "engines": {
+    "node": ">=22.13"
+  },
   "scripts": {
     "dev": "node --experimental-strip-types --watch src/index.ts",
     "start": "node --experimental-strip-types src/index.ts",
     "typecheck": "tsc --noEmit",
     "setup:whatsapp": "node --experimental-strip-types scripts/setup-whatsapp.ts",
     "setup:google": "node --experimental-strip-types scripts/google-auth.ts",
-    "sync:bancos": "node --experimental-strip-types scripts/sync-bancos.ts"
+    "sync:bancos": "node --experimental-strip-types scripts/sync-bancos.ts",
+    "painel": "node --env-file=.env src/painel.ts"
   },
   "devDependencies": {
     "@types/node": "^22.13.0",
