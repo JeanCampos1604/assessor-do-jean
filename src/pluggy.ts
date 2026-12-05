@@ -60,7 +60,7 @@ async function guardarPosicao() {
       if (i.balance > 0) invNovos.push([i.id, i.name, i.balance, quando]);
   }
   // só troca a foto depois de ler tudo com sucesso
-  db.exec("DELETE FROM contas; DELETE FROM investimentos");
+  db.exec("DELETE FROM contas WHERE id NOT LIKE 'caju-%'; DELETE FROM investimentos");
   const c = db.prepare("INSERT OR REPLACE INTO contas VALUES (?, ?, ?, ?, ?, ?, ?)");
   for (const l of contasNovas) c.run(...l);
   const i = db.prepare("INSERT OR REPLACE INTO investimentos VALUES (?, ?, ?, ?)");

@@ -51,7 +51,7 @@ export function listarFixas() {
     .all() as { id: number; nome: string; valor: number; categoria: string; dia: number | null; chave: string | null }[];
   const { inicio, fim } = mesAtual();
   const doMes = db
-    .prepare("SELECT descricao FROM transacoes WHERE tipo = 'despesa' AND data BETWEEN ? AND ?")
+    .prepare("SELECT descricao FROM transacoes WHERE origem <> 'caju' AND tipo = 'despesa' AND data BETWEEN ? AND ?")
     .all(inicio, fim) as { descricao: string }[];
   const pagasChaves = new Set(doMes.map((t) => chaveDescricao(t.descricao)));
   const total = fixas.reduce((s, f) => s + f.valor, 0);
@@ -85,7 +85,7 @@ export function detectarFixas() {
   const tx = db
     .prepare(
       `SELECT descricao, valor, categoria, data FROM transacoes
-       WHERE tipo = 'despesa' AND data BETWEEN ? AND ? AND categoria NOT IN ('pagamento de fatura')`,
+       WHERE origem <> 'caju' AND tipo = 'despesa' AND data BETWEEN ? AND ? AND categoria NOT IN ('pagamento de fatura')`,
     )
     .all(meses[0].inicio, fim) as { descricao: string; valor: number; categoria: string; data: string }[];
 
@@ -141,7 +141,7 @@ function variavelMedio(): Map<string, number> {
   const tx = db
     .prepare(
       `SELECT descricao, valor, categoria FROM transacoes
-       WHERE tipo = 'despesa' AND data BETWEEN ? AND ? AND categoria NOT IN (${FORA_DO_CONSUMO.map(() => "?").join(",")})`,
+       WHERE origem <> 'caju' AND tipo = 'despesa' AND data BETWEEN ? AND ? AND categoria NOT IN (${FORA_DO_CONSUMO.map(() => "?").join(",")})`,
     )
     .all(meses[0].inicio, meses[2].fim, ...FORA_DO_CONSUMO) as { descricao: string; valor: number; categoria: string }[];
   const soma = new Map<string, number>();
@@ -218,7 +218,7 @@ export function quantoPossoGastar(categoria?: string) {
   if (!orc.length) return { erro: "Ainda não há plano. Gere com gerar_plano (aplicar=true)." };
 
   const tx = db
-    .prepare(`SELECT descricao, valor, categoria FROM transacoes WHERE tipo = 'despesa' AND data BETWEEN ? AND ?`)
+    .prepare(`SELECT descricao, valor, categoria FROM transacoes WHERE origem <> 'caju' AND tipo = 'despesa' AND data BETWEEN ? AND ?`)
     .all(inicio, fim) as { descricao: string; valor: number; categoria: string }[];
   const gasto = new Map<string, number>();
   for (const t of tx) {

@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Meu Assessor</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icone-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Assessor">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="theme-color" content="#e9edf4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#07090e" media="(prefers-color-scheme: dark)">
+<meta name="robots" content="noindex">
+<script>
+// mesmo esquema do painel: "tema" no localStorage (light/dark/auto); auto segue o sistema
+(function(){var p="auto";try{p=localStorage.getItem("tema")||"auto"}catch(e){}
+var m=matchMedia("(prefers-color-scheme: dark)"),d=document.documentElement;
+function f(){d.dataset.theme=p==="auto"?(m.matches?"dark":"light"):p}f();
+if(p==="auto"&&m.addEventListener)m.addEventListener("change",f)})();
+</script>
+<style>
+:root{
+  color-scheme:light;
+  --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+  --font-d:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
+  --fundo:#e9edf4;
+  --mancha1:rgba(0,122,255,.28);--mancha2:rgba(255,159,10,.22);--mancha3:rgba(52,199,89,.18);--mancha4:rgba(90,200,250,.25);
+  --surface:rgba(255,255,255,.58);--vidro-borda:rgba(255,255,255,.75);--vidro-brilho:rgba(255,255,255,.9);--vidro-blur:saturate(180%) blur(28px);
+  --tx:#0b0d12;--tx-2:#3c4350;--mut:#5e6673;--bd:rgba(60,70,90,.12);
+  --ac:#007aff;--bad:#d70015;--bad-soft:rgba(255,59,48,.13);
+  --shadow-lg:0 24px 60px rgba(15,23,42,.18);
+  /* botão do Google, tema claro */
+  --g-bg:#ffffff;--g-bd:#747775;--g-tx:#1f1f1f;--g-hover:rgba(31,31,31,.06);
+}
+:root[data-theme=dark]{
+  color-scheme:dark;
+  --fundo:#07090e;
+  --mancha1:rgba(10,132,255,.30);--mancha2:rgba(255,159,10,.14);--mancha3:rgba(48,209,88,.12);--mancha4:rgba(100,210,255,.16);
+  --surface:rgba(30,34,44,.55);--vidro-borda:rgba(255,255,255,.10);--vidro-brilho:rgba(255,255,255,.16);
+  --tx:#f3f5f8;--tx-2:#c9cfd8;--mut:#959eac;--bd:rgba(255,255,255,.08);
+  --ac:#0a84ff;--bad:#ff6961;--bad-soft:rgba(255,69,58,.17);
+  --shadow-lg:0 24px 60px rgba(0,0,0,.6);
+  --g-bg:#131314;--g-bd:#8e918f;--g-tx:#e3e3e3;--g-hover:rgba(227,227,227,.08);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{-webkit-text-size-adjust:100%;background:var(--fundo);-webkit-tap-highlight-color:transparent}
+body{color:var(--tx);font:15px/1.45 var(--font);-webkit-font-smoothing:antialiased;
+  min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  padding:max(28px,env(safe-area-inset-top)) max(20px,env(safe-area-inset-right)) max(28px,env(safe-area-inset-bottom)) max(20px,env(safe-area-inset-left));
+  background:radial-gradient(60vmax 50vmax at 8% -6%,var(--mancha1),transparent 70%),radial-gradient(50vmax 44vmax at 96% 4%,var(--mancha2),transparent 70%),
+  radial-gradient(56vmax 48vmax at 80% 96%,var(--mancha4),transparent 70%),radial-gradient(44vmax 40vmax at 10% 90%,var(--mancha3),transparent 70%),var(--fundo);
+  background-attachment:fixed}
+
+.folha{position:relative;width:100%;max-width:380px;padding:36px 28px 28px;border-radius:32px;text-align:center;
+  background:var(--surface);-webkit-backdrop-filter:var(--vidro-blur);backdrop-filter:var(--vidro-blur);
+  border:1px solid var(--vidro-borda);box-shadow:inset 0 1px 0 var(--vidro-brilho),var(--shadow-lg);
+  animation:surge .5s cubic-bezier(.2,.8,.2,1) both}
+.folha::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
+  background:linear-gradient(160deg,rgba(255,255,255,.35),rgba(255,255,255,0) 38%);opacity:.6}
+:root[data-theme=dark] .folha::before{background:linear-gradient(160deg,rgba(255,255,255,.07),rgba(255,255,255,0) 40%);opacity:1}
+.folha>*{position:relative}
+@supports (corner-shape:squircle){.folha{corner-shape:squircle;border-radius:56px}}
+
+.icone{display:block;width:76px;height:76px;margin:0 auto 18px;border-radius:18px;
+  box-shadow:0 0 0 .5px rgba(0,0,0,.08),0 10px 24px rgba(15,23,42,.18)}
+:root[data-theme=dark] .icone{box-shadow:0 0 0 .5px rgba(255,255,255,.12),0 10px 28px rgba(0,0,0,.5)}
+@supports (corner-shape:squircle){.icone{corner-shape:squircle;border-radius:32px}}
+.data{font:600 12px/1 var(--font);letter-spacing:.06em;text-transform:uppercase;color:var(--mut);margin-bottom:8px;min-height:12px}
+h1{font:700 30px/1.1 var(--font-d);letter-spacing:-.03em}
+.sub{margin:8px auto 0;max-width:26ch;color:var(--tx-2)}
+
+.aviso{display:flex;gap:10px;align-items:flex-start;text-align:left;margin-top:22px;padding:12px 14px;border-radius:16px;
+  background:var(--bad-soft);color:var(--tx);font-weight:500;font-size:14px;line-height:1.4}
+.aviso svg{flex:none;width:18px;height:18px;margin-top:1px;color:var(--bad)}
+
+/* botão no padrão do "Sign in with Google": fundo branco/escuro, borda cinza, G colorido */
+.google{display:flex;align-items:center;justify-content:center;gap:12px;width:100%;min-height:50px;margin-top:26px;padding:0 20px;
+  border-radius:999px;border:1px solid var(--g-bd);background:var(--g-bg);color:var(--g-tx);
+  font:600 16px/1 var(--font);letter-spacing:.005em;text-decoration:none;touch-action:manipulation;
+  transition:background-color .15s,box-shadow .15s,transform .12s}
+.google:hover{background-image:linear-gradient(var(--g-hover),var(--g-hover));box-shadow:0 1px 3px rgba(60,64,67,.18)}
+.google:active{transform:scale(.98)}
+.google:focus-visible{outline:3px solid var(--ac);outline-offset:3px}
+.google svg{width:20px;height:20px;flex:none}
+
+.nota{display:flex;align-items:center;justify-content:center;gap:6px;margin-top:18px;font-size:12.5px;color:var(--mut)}
+.nota svg{width:13px;height:13px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+
+@keyframes surge{from{opacity:0;transform:translateY(10px) scale(.985)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.folha{animation:none}.google{transition:none}.google:active{transform:none}}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+  :root{--surface:#fbfcfe}:root[data-theme=dark]{--surface:#171a21}}
+@media (prefers-reduced-transparency:reduce){
+  :root{--surface:#fbfcfe}:root[data-theme=dark]{--surface:#171a21}body{background:var(--fundo)}}
+@media (max-height:560px){.folha{padding-top:24px}.icone{width:60px;height:60px;margin-bottom:12px}}
+</style>
+</head>
+<body>
+<main class="folha">
+  <img class="icone" src="/icone-180.png" width="76" height="76" alt="">
+  <p class="data" id="hoje"></p>
+  <h1>Meu Assessor</h1>
+  <p class="sub">Contas, cartões e gastos num lugar só.</p>
+  <!--AVISO-->
+  <a class="google" href="/auth/google">
+    <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
+    <span>Entrar com Google</span>
+  </a>
+  <p class="nota"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Só a conta autorizada entra.</p>
+</main>
+<script>
+try{var t=new Intl.DateTimeFormat("pt-BR",{weekday:"long",day:"numeric",month:"long",timeZone:"America/Sao_Paulo"}).format(new Date());
+document.getElementById("hoje").textContent=t}catch(e){}
+</script>
+</body>
+</html>

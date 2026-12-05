@@ -1,0 +1,10 @@
+{
+  "name": "Meu Assessor",
+  "short_name": "Assessor",
+  "lang": "pt-BR",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b0d12",
+  "theme_color": "#0b0d12",
+  "icons": [{ "src": "/icone-512.png", "sizes": "512x512", "type": "image/png" }]
+}

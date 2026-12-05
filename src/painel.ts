@@ -1,19 +1,25 @@
 // Painel local no navegador. Escuta só em 127.0.0.1: não há login, então não exponha na rede.
 import { createServer, type IncomingMessage } from "node:http";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { db, CATEGORIAS, getParam } from "./db.ts";
 import { aprender } from "./categorizacao.ts";
 import * as plano from "./planejamento.ts";
 import { sincronizar } from "./pluggy.ts";
+import { importarCaju, receberNotificacaoCaju, salvarSaldoCaju } from "./caju.ts";
+import { atualizarNoBanco } from "./robo.ts";
 import { agoraLocal, log } from "./util.ts";
+import { exigirLogin, hostPublico, loginLigado } from "./login.ts";
 
 const PORTA = Number(process.env.PAINEL_PORTA ?? 3333);
 const HOSTS = new Set([`localhost:${PORTA}`, `127.0.0.1:${PORTA}`]);
+// outro endereço só é aceito com o login ligado
+if (loginLigado && hostPublico) HOSTS.add(hostPublico);
 let sincronizando = false;
 
 function dados(mes: string) {
   const transacoes = db
-    .prepare("SELECT id, tipo, valor, descricao, categoria, data, conta, pendente FROM transacoes WHERE data LIKE ? ORDER BY data DESC, id DESC")
+    .prepare("SELECT id, tipo, valor, descricao, categoria, data, conta, pendente, fatura FROM transacoes WHERE data LIKE ? ORDER BY data DESC, id DESC")
     .all(`${mes}-%`);
   const meses = (db.prepare("SELECT DISTINCT substr(data,1,7) m FROM transacoes ORDER BY m DESC").all() as { m: string }[]).map((r) => r.m).filter((m) => m <= agoraLocal().data.slice(0, 7));
   const orcamentos = db.prepare("SELECT categoria, valor_mensal FROM orcamentos").all();
@@ -89,6 +95,9 @@ const acoes: Record<string, (p: any) => unknown> = {
     }
     return { salvos: limpos.filter(([, v]) => v > 0).length };
   },
+  "/api/caju/saldo": ({ carteira, saldo }) => salvarSaldoCaju(String(carteira ?? ""), String(saldo ?? "")),
+  "/api/caju": ({ texto, data }) => importarCaju(String(texto ?? ""), String(data ?? "")),
+  "/api/robo/atualizar": () => atualizarNoBanco(),
   "/api/sincronizar": async () => {
     if (sincronizando) throw new Error("Já existe uma sincronização em andamento");
     sincronizando = true;
@@ -100,6 +109,20 @@ const acoes: Record<string, (p: any) => unknown> = {
   },
 };
 
+// chave do Atalho do iPhone; sem CAJU_TOKEN no .env a entrada fica desligada
+function chaveValida(req: IncomingMessage) {
+  const chave = process.env.CAJU_TOKEN ?? "";
+  const resumo = (s: string) => createHash("sha256").update(s).digest();
+  return chave.length >= 32 && timingSafeEqual(resumo(req.headers.authorization ?? ""), resumo(`Bearer ${chave}`));
+}
+
+// ícone e manifesto do app instalado: sem dados, por isso não pedem login
+const PUBLICOS: Record<string, string> = {
+  "/manifest.webmanifest": "application/manifest+json",
+  "/icone-180.png": "image/png",
+  "/icone-512.png": "image/png",
+};
+
 createServer(async (req, res) => {
   const responder = (status: number, tipo: string, texto: string | Buffer) => {
     res.writeHead(status, { "content-type": `${tipo}; charset=utf-8`, "cache-control": "no-store" });
@@ -107,14 +130,34 @@ createServer(async (req, res) => {
   };
   const json = (status: number, v: unknown) => responder(status, "application/json", JSON.stringify(v));
   try {
+    // única rota que aceita outro nome de host, porque exige a chave
+    if (req.method === "POST" && req.url === "/api/entrada/caju") {
+      if (!chaveValida(req)) return json(401, { erro: "Chave inválida" });
+      const p = await corpo(req);
+      return json(200, await receberNotificacaoCaju(String(p.titulo ?? ""), String(p.texto ?? ""), String(p.data ?? "")));
+    }
     // bloqueia acesso por outro nome de host (DNS rebinding)
     if (!HOSTS.has(req.headers.host ?? "")) return json(403, { erro: "Host não permitido" });
+    const publico = req.method === "GET" ? PUBLICOS[req.url ?? ""] : undefined;
+    if (publico) {
+      res.writeHead(200, { "content-type": publico });
+      return res.end(await readFile(new URL(`../web${req.url}`, import.meta.url)));
+    }
+    if (await exigirLogin(req, res)) return;
     const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
     if (req.method === "GET" && url.pathname === "/")
       return responder(200, "text/html", await readFile(new URL("../web/painel.html", import.meta.url)));
     if (req.method === "GET" && url.pathname === "/api/dados") {
       const mes = url.searchParams.get("mes") ?? "";
       return json(200, dados(/^\d{4}-\d{2}$/.test(mes) ? mes : agoraLocal().data.slice(0, 7)));
+    }
+    if (req.method === "GET" && url.pathname === "/api/fatura") {
+      // itens de uma fatura podem ter datas de outros meses, por isso a consulta é própria
+      return json(200, db
+        .prepare(
+          "SELECT id, tipo, valor, descricao, categoria, data, conta, pendente, fatura FROM transacoes WHERE conta_id = ? AND fatura = ? AND NOT (tipo = 'receita' AND lower(descricao) LIKE 'pagamento%') ORDER BY data DESC, id DESC",
+        )
+        .all(url.searchParams.get("conta") ?? "", url.searchParams.get("mes") ?? ""));
     }
     const acao = acoes[url.pathname];
     if (req.method === "POST" && acao) {
