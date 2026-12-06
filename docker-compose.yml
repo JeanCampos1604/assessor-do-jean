@@ -18,3 +18,6 @@ services:
       - "127.0.0.1:9222:9222"
       # 6080: tela temporária para entrar com o Google (scripts/tela-login.sh + scripts/tela-vps.ps1)
       - "127.0.0.1:6080:6080"
+      # 3334: só o webhook do WhatsApp (src/whatsapp.ts). Público pelo Tailscale Funnel na porta 8443;
+      # o painel (3333) continua só no tailnet.
+      - "127.0.0.1:3334:3334"

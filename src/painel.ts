@@ -13,6 +13,7 @@ import * as caixa from "./caixa.ts";
 import { envelopesDoMes, envelopesFuturos } from "./envelopes.ts";
 import { nomearParcela } from "./parcelas.ts";
 import * as push from "./notificacoes.ts";
+import * as whats from "./whatsapp.ts";
 import { importarCaju, receberNotificacaoCaju, salvarSaldoCaju } from "./caju.ts";
 import { atualizarNoBanco, estadoRobo, faseRobo, iniciarRobo, marcarBanco, pedidoEm } from "./robo.ts";
 import { acompanharItens } from "./pluggy.ts";
@@ -76,6 +77,7 @@ function dados(mes: string) {
        LEFT JOIN pagos g ON g.ref = 'previsto:' || p.id AND g.mes = ? WHERE p.ativo = 1 AND (p.mensal = 1 OR p.data >= ?) ORDER BY p.data`,
     ).all(agoraLocal().data.slice(0, 7), `${agoraLocal().data.slice(0, 7)}-01`),
     conta: loginLigado ? { email: emailLogin } : null,
+    whatsapp: whats.estado(),
     rendaEstimada: Math.round(plano.rendaMedia() * 100) / 100,
     meta: getParam("meta_poupanca") ?? "",
   };
@@ -221,9 +223,15 @@ createServer(async (req, res) => {
   try {
     // única rota que aceita outro nome de host, porque exige a chave
     if (req.method === "POST" && req.url === "/api/entrada/caju") {
-      if (!chaveValida(req)) return json(401, { erro: "Chave inválida" });
+      // registra só o resultado (sem o texto da notificação), para saber se o Atalho está chegando
+      if (!chaveValida(req)) {
+        log("caju: Atalho chamou com chave inválida ou sem chave");
+        return json(401, { erro: "Chave inválida" });
+      }
       const p = await corpo(req);
-      return json(200, await receberNotificacaoCaju(String(p.titulo ?? ""), String(p.texto ?? ""), String(p.data ?? "")));
+      const r = await receberNotificacaoCaju(String(p.titulo ?? ""), String(p.texto ?? ""), String(p.data ?? ""));
+      log(`caju: Atalho chegou · ${r.compra ? ("nova" in r && r.nova ? "compra lançada" : "compra repetida") : `não é compra (texto com ${String(p.texto ?? "").length} caracteres)`}`);
+      return json(200, r);
     }
     // bloqueia acesso por outro nome de host (DNS rebinding)
     if (!HOSTS.has(req.headers.host ?? "")) return json(403, { erro: "Host não permitido" });
@@ -277,6 +285,7 @@ createServer(async (req, res) => {
   log(`Painel em http://localhost:${PORTA}`);
   // PAINEL_ROTINA=0 desliga (cópias de teste)
   if (process.env.PAINEL_ROTINA !== "0") push.iniciarRotina();
+  whats.iniciarWhatsapp();
   // no servidor, o robô visita o meu.pluggy.ai a cada 12 h para a sessão não vencer por falta de uso
   if (process.env.PAINEL_ROTINA !== "0" && process.platform === "linux") {
     const visitar = async () => {

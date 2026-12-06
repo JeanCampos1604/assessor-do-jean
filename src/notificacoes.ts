@@ -9,6 +9,7 @@ import { quantoPossoGastar } from "./planejamento.ts";
 import { avisos } from "./caixa.ts";
 import { sincronizar } from "./pluggy.ts";
 import { agoraLocal, brl, log } from "./util.ts";
+import * as whats from "./whatsapp.ts";
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS push_inscricoes (endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL, criado_em TEXT NOT NULL DEFAULT (datetime('now')));
@@ -121,7 +122,14 @@ async function umaVez(chave: string, n: Notificacao) {
   await enviar(n);
 }
 
+/** Movimento do dia a dia (gasto, entrada, Caju): WhatsApp se a conversa estiver aberta (grátis), senão notificação. */
+async function entregar(n: Notificacao) {
+  if (await whats.avisarNoWhats(`*${n.titulo}*\n${n.texto}`, false)) return;
+  if (temAparelho()) await enviar(n);
+}
+
 export const temAparelho = () => !!db.prepare("SELECT 1 FROM push_inscricoes LIMIT 1").get();
+const temDestino = () => temAparelho() || whats.whatsLigado();
 const horaDeAvisar = () => {
   const h = Number(agoraLocal().hora.slice(0, 2));
   return h >= 7 && h < 22; // de madrugada guarda; sai tudo junto às 7h
@@ -130,8 +138,8 @@ const loja = (d: string) => d.split("|").pop()!.trim();
 
 // ---------- tempo real: Caju ----------
 export async function compraCaju(c: { valor: number; loja: string; conta: string; saldo: number }) {
-  if (!temAparelho()) return;
-  await enviar({ titulo: `${brl(c.valor)} em ${c.loja}`, texto: `${c.conta}: sobram ${brl(c.saldo)}.`, url: "/#trans", tag: "caju" });
+  if (!temDestino()) return;
+  await entregar({ titulo: `${brl(c.valor)} em ${c.loja}`, texto: `${c.conta}: sobram ${brl(c.saldo)}.`, url: "/#trans", tag: "caju" });
 }
 
 // ---------- depois de cada sincronização: gastos e entradas novos ----------
@@ -147,7 +155,7 @@ export async function lancamentosNovos() {
   const ultimo = Number(getParam("push_ultimo_id") ?? -1);
   const maior = (db.prepare("SELECT COALESCE(MAX(id), 0) m FROM transacoes").get() as { m: number }).m;
   // primeira vez: começa daqui, sem avisar o histórico inteiro
-  if (ultimo < 0 || !temAparelho()) return setParam("push_ultimo_id", maior);
+  if (ultimo < 0 || !temDestino()) return setParam("push_ultimo_id", maior);
   if (!horaDeAvisar()) return;
   const fora = categoriasFora();
   const novos = (db
@@ -161,13 +169,13 @@ export async function lancamentosNovos() {
 
   const gastos = novos.filter((t) => t.tipo === "despesa");
   const entradas = novos.filter((t) => t.tipo === "receita");
-  for (const t of entradas) await enviar({ titulo: `Entrou ${brl(t.valor)}`, texto: loja(t.descricao), url: "/#trans", tag: `tx${t.id}` });
+  for (const t of entradas) await entregar({ titulo: `Entrou ${brl(t.valor)}`, texto: loja(t.descricao), url: "/#trans", tag: `tx${t.id}` });
   if (gastos.length && gastos.length <= 3)
     for (const t of gastos)
-      await enviar({ titulo: `${brl(t.valor)} em ${loja(t.descricao)}`, texto: restanteDe(t.categoria) ?? t.categoria, url: "/#plano", tag: `tx${t.id}` });
+      await entregar({ titulo: `${brl(t.valor)} em ${loja(t.descricao)}`, texto: restanteDe(t.categoria) ?? t.categoria, url: "/#plano", tag: `tx${t.id}` });
   else if (gastos.length) {
     const cats = [...new Set(gastos.map((t) => t.categoria))].slice(0, 3);
-    await enviar({
+    await entregar({
       titulo: `${gastos.length} gastos novos · ${brl(gastos.reduce((s, t) => s + t.valor, 0))}`,
       texto: cats.map((c) => restanteDe(c) ?? c).join(" · "),
       url: "/#plano",
@@ -178,8 +186,22 @@ export async function lancamentosNovos() {
 
 // ---------- avisos do calendário e do orçamento ----------
 async function avisosDoDia() {
-  if (!temAparelho() || !horaDeAvisar()) return;
-  for (const a of avisos()) await umaVez(a.chave, { titulo: a.titulo[0].toUpperCase() + a.titulo.slice(1), texto: a.texto, url: "/#plano", urgente: a.nivel === "urgente" });
+  if (!temDestino() || !horaDeAvisar()) return;
+  const novos = avisos().filter((a) => !db.prepare("SELECT 1 FROM push_enviados WHERE chave = ?").get(a.chave));
+  if (!novos.length) return;
+  for (const a of novos) db.prepare("INSERT OR IGNORE INTO push_enviados (chave) VALUES (?)").run(a.chave);
+  const titulo = (t: string) => t[0].toUpperCase() + t.slice(1);
+  // WhatsApp: tudo o que apareceu nesta rodada numa mensagem só. Fora da janela de 24 h é pago:
+  // um resumo por dia (o da manhã) e, depois dele, só o urgente; sempre dentro do teto do mês.
+  if (whats.whatsLigado()) {
+    const urgente = novos.some((a) => a.nivel === "urgente");
+    const texto = novos.map((a) => `• *${titulo(a.titulo)}*: ${a.texto}`).join("\n");
+    if ((whats.janelaAberta() || whats.podeResumoPago(urgente)) && (await whats.avisarNoWhats(texto, true))) return;
+    if (whats.tetoAtingidoAgora() && temAparelho())
+      await enviar({ titulo: `WhatsApp chegou no teto de ${brl(whats.teto())}`, texto: "Até o mês virar, os avisos chegam por aqui. Falar com o Assessor no WhatsApp continua grátis.", url: "/", tag: "whats-teto" });
+  }
+  if (temAparelho())
+    for (const a of novos) await enviar({ titulo: titulo(a.titulo), texto: a.texto, url: "/#plano", urgente: a.nivel === "urgente" });
 }
 
 // ---------- rotina ----------
