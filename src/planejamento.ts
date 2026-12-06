@@ -2,10 +2,12 @@
 // distribuído por categoria com base no seu histórico dos últimos meses.
 import { db, chaveDescricao, getParam, setParam } from "./db.ts";
 import { agoraLocal, brl } from "./util.ts";
+import { categoriasFora, PENDENTE } from "./categorias.ts";
+import { previstosDoMes } from "./caixa.ts";
+import { idsDeParcelas } from "./parcelas.ts";
 
-// Categorias que não são "consumo" (evita dupla contagem e distorção)
-const FORA_DO_CONSUMO = ["transferências", "pagamento de fatura", "investimentos", "a classificar"];
-const FORA_DA_RENDA = ["transferências", "pagamento de fatura", "investimentos", "a classificar"];
+// Categorias que não são "consumo" nem renda (evita dupla contagem): as do grupo "fora" + a pendente
+const foraDoConsumo = () => [...categoriasFora(), PENDENTE];
 
 // ---------- datas ----------
 function mesAtual() {
@@ -47,8 +49,8 @@ export function chavesFixas(): Set<string> {
 
 export function listarFixas() {
   const fixas = db
-    .prepare("SELECT id, nome, valor, categoria, dia, chave FROM despesas_fixas WHERE ativa = 1 ORDER BY dia")
-    .all() as { id: number; nome: string; valor: number; categoria: string; dia: number | null; chave: string | null }[];
+    .prepare("SELECT id, nome, valor, categoria, dia, chave, dia_desconto, valor_cheio FROM despesas_fixas WHERE ativa = 1 ORDER BY dia")
+    .all() as { id: number; nome: string; valor: number; categoria: string; dia: number | null; chave: string | null; dia_desconto: number | null; valor_cheio: number | null }[];
   const { inicio, fim } = mesAtual();
   const doMes = db
     .prepare("SELECT descricao FROM transacoes WHERE origem <> 'caju' AND tipo = 'despesa' AND data BETWEEN ? AND ?")
@@ -60,6 +62,19 @@ export function listarFixas() {
     total_num: total,
     itens: fixas.map((f) => ({ ...f, pago_este_mes: f.chave ? pagasChaves.has(f.chave) : null })),
   };
+}
+
+export function salvarDesconto({ id, dia_desconto, valor_cheio, dia }: { id: unknown; dia_desconto?: unknown; valor_cheio?: unknown; dia?: unknown }) {
+  const diaOk = (v: unknown) => (Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= 31 ? Number(v) : null);
+  const venc = diaOk(dia);
+  if (!venc) throw new Error("Informe o dia do vencimento (1 a 31)");
+  const ate = diaOk(dia_desconto);
+  const cheio = Number(valor_cheio) > 0 ? Number(valor_cheio) : null;
+  if (!ate !== !cheio) throw new Error("Para o desconto, informe o dia limite e o valor sem desconto");
+  if (ate && ate > venc) throw new Error("O dia do desconto não pode ser depois do vencimento");
+  const r = db.prepare("UPDATE despesas_fixas SET dia = ?, dia_desconto = ?, valor_cheio = ? WHERE id = ?").run(venc, ate, cheio, Number(id));
+  if (!r.changes) throw new Error("Despesa fixa não encontrada");
+  return { ok: true };
 }
 
 export function salvarFixa(p: { nome: string; valor: number; categoria: string; dia?: number; chave?: string }) {
@@ -118,8 +133,9 @@ export function detectarFixas() {
 }
 
 // ---------- histórico ----------
-function rendaMedia(): number {
+export function rendaMedia(): number {
   const meses = mesesFechados(3);
+  const FORA_DA_RENDA = foraDoConsumo();
   // média só dos meses que têm renda: mês sem salário no extrato (conta ainda não conectada) não puxa para baixo.
   // Crédito em cartão (fatura preenchida) é estorno, não renda.
   const r = db
@@ -134,63 +150,91 @@ function rendaMedia(): number {
   return r.media;
 }
 
+/** Categorias de gasto: uma entrada numa delas é estorno ou reembolso e abate o gasto. */
+function catsDeGasto() {
+  return new Set((db.prepare("SELECT nome FROM categorias WHERE grupo = 'despesa'").all() as { nome: string }[]).map((c) => c.nome));
+}
+
 /** Média mensal do gasto VARIÁVEL por categoria (sem as fixas) nos últimos 3 meses fechados. */
 function variavelMedio(): Map<string, number> {
   const meses = mesesFechados(3);
+  const FORA_DO_CONSUMO = foraDoConsumo();
   const fixas = chavesFixas();
   const tx = db
     .prepare(
-      `SELECT descricao, valor, categoria FROM transacoes
-       WHERE origem <> 'caju' AND tipo = 'despesa' AND data BETWEEN ? AND ? AND categoria NOT IN (${FORA_DO_CONSUMO.map(() => "?").join(",")})`,
+      `SELECT descricao, valor, categoria, tipo FROM transacoes
+       WHERE tipo IN ('despesa', 'receita') AND data BETWEEN ? AND ? AND categoria NOT IN (${FORA_DO_CONSUMO.map(() => "?").join(",")})`,
     )
-    .all(meses[0].inicio, meses[2].fim, ...FORA_DO_CONSUMO) as { descricao: string; valor: number; categoria: string }[];
+    .all(meses[0].inicio, meses[2].fim, ...FORA_DO_CONSUMO) as { descricao: string; valor: number; categoria: string; tipo: string }[];
   const soma = new Map<string, number>();
+  const deGasto = catsDeGasto();
+  const parcela = /\b\d{1,2}\s*\/\s*\d{1,2}\s*$|\bparc/i;
   for (const t of tx) {
-    if (fixas.has(chaveDescricao(t.descricao))) continue;
-    soma.set(t.categoria, (soma.get(t.categoria) ?? 0) + t.valor);
+    if (t.tipo === "receita" && !deGasto.has(t.categoria)) continue;
+    if (fixas.has(chaveDescricao(t.descricao)) || parcela.test(t.descricao)) continue;
+    soma.set(t.categoria, (soma.get(t.categoria) ?? 0) + (t.tipo === "receita" ? -t.valor : t.valor));
   }
   for (const [k, v] of soma) soma.set(k, v / 3);
   return soma;
 }
 
 // ---------- plano ----------
-export function gerarPlano(p: { renda?: number; meta_poupanca?: number; meta_poupanca_pct?: number; aplicar?: boolean }) {
-  const renda = p.renda ?? (Number(getParam("renda_mensal")) || rendaMedia());
-  if (!renda) return { erro: "Não sei sua renda mensal. Me diga o valor (ou conecte a conta onde cai o salário)." };
+// o que não dá para cortar muito: é reservado primeiro
+const ESSENCIAIS = ["mercado", "alimentação", "transporte", "saúde", "contas da casa", "moradia", "educação"];
 
-  let meta = p.meta_poupanca ?? (p.meta_poupanca_pct != null ? (renda * p.meta_poupanca_pct) / 100 : undefined);
-  meta ??= Number(getParam("meta_poupanca")) || renda * 0.1; // padrão: guardar 10%
+export function gerarPlano(p: { renda?: number; caju?: number; meta_poupanca?: number; meta_poupanca_pct?: number; aplicar?: boolean }) {
+  const base = p.renda ?? (Number(getParam("renda_mensal")) || rendaMedia());
+  if (!base) return { erro: "Não sei sua renda mensal. Me diga o valor (ou conecte a conta onde cai o salário)." };
+  const { hoje } = mesAtual();
+  // entradas avulsas informadas para este mês (13º, reembolso, venda)
+  const extras = previstosDoMes(hoje.slice(0, 7)).filter((x) => x.tipo === "receita" && !x.mensal).reduce((s, x) => s + x.valor, 0);
+  // crédito mensal do Caju: entra na renda, mas não dá para guardar (é benefício)
+  const caju = p.caju ?? (Number(getParam("caju_mensal")) || 0);
+  const renda = base + extras + caju;
 
   const fixas = listarFixas();
+  const hist = variavelMedio();
+  const essencial = [...hist].filter(([c]) => ESSENCIAIS.includes(c)).reduce((s, [, v]) => s + v, 0);
+  // sugestão: 20% do salário, sem apertar o essencial, mais metade do que entrar por fora
+  const sugerida = arred(Math.max(Math.min(base * 0.2, base - fixas.total_num - essencial), 0) + extras / 2);
+
+  let meta = p.meta_poupanca ?? (p.meta_poupanca_pct != null ? (renda * p.meta_poupanca_pct) / 100 : undefined);
+  meta ??= sugerida;
   const livre = renda - fixas.total_num - meta;
 
-  const hist = variavelMedio();
   const totalHist = [...hist.values()].reduce((s, v) => s + v, 0);
   const avisos: string[] = [];
   if (livre <= 0) avisos.push("As fixas + a meta de poupança já consomem toda a renda. Reveja fixas ou reduza a meta.");
   if (!fixas.itens.length) avisos.push("Nenhuma despesa fixa cadastrada. Marque as que são fixas de verdade antes de fechar o plano.");
   if (!hist.size) avisos.push("Ainda não há histórico de gastos variáveis (3 meses); limites distribuídos por padrão.");
 
-  // Se o histórico cabe no livre, mantém e sobra folga; se não cabe, corta proporcionalmente.
-  const fator = totalHist > 0 && totalHist > livre ? Math.max(livre, 0) / totalHist : 1;
+  // Se o histórico cabe no livre, mantém. Se não cabe, o essencial é reservado e o resto é cortado.
+  const disponivel = Math.max(livre, 0);
+  const fatorEssencial = essencial > disponivel ? disponivel / essencial : 1;
+  const resto = totalHist - essencial;
+  const fatorResto = resto > 0 ? Math.min(Math.max(disponivel - essencial * fatorEssencial, 0) / resto, 1) : 1;
+  const fatorDe = (c: string) => (ESSENCIAIS.includes(c) ? fatorEssencial : fatorResto);
   let categorias: { categoria: string; media_3m: number; limite: number }[];
   if (hist.size) {
     categorias = [...hist.entries()]
-      .map(([categoria, media]) => ({ categoria, media_3m: Math.round(media), limite: arred(media * fator) }))
+      .map(([categoria, media]) => ({ categoria, media_3m: Math.round(media), limite: arred(media * fatorDe(categoria)) }))
       .filter((c) => c.limite > 0)
       .sort((a, b) => b.limite - a.limite);
   } else {
     const base: [string, number][] = [["mercado", 0.3], ["alimentação", 0.2], ["transporte", 0.15], ["lazer", 0.15], ["compras", 0.1], ["outros", 0.1]];
     categorias = base.map(([categoria, pct]) => ({ categoria, media_3m: 0, limite: arred(Math.max(livre, 0) * pct) }));
   }
+  // parcelas de compras antigas não entram nos limites: são descontadas à parte (envelopes.ts)
   const totalLimites = categorias.reduce((s, c) => s + c.limite, 0);
   const folga = Math.max(livre - totalLimites, 0);
   if (folga >= 50)
     avisos.push(`Sobram ${brl(folga)} sem destino: dá para aumentar a poupança ou criar um limite para algo que você quer (viagem, lazer).`);
-  if (fator < 1) avisos.push(`Seu gasto variável médio (${brl(totalHist)}) passa do disponível; cortei ${Math.round((1 - fator) * 100)}% em cada categoria.`);
+  if (totalHist > disponivel)
+    avisos.push(`Seu gasto variável médio (${brl(totalHist)}) passa do disponível (${brl(disponivel)}): reservei o essencial e cortei o resto.`);
 
   if (p.aplicar) {
-    setParam("renda_mensal", renda);
+    setParam("renda_mensal", base);
+    setParam("caju_mensal", caju);
     setParam("meta_poupanca", meta);
     db.exec("DELETE FROM orcamentos");
     const ins = db.prepare("INSERT INTO orcamentos (categoria, valor_mensal) VALUES (?, ?)");
@@ -200,6 +244,14 @@ export function gerarPlano(p: { renda?: number; meta_poupanca?: number; meta_pou
   return {
     aplicado: !!p.aplicar,
     renda: brl(renda),
+    renda_base: brl(base),
+    caju_mensal: brl(caju),
+    caju_num: caju,
+    entradas_extras: brl(extras),
+    extras_num: extras,
+    meta_sugerida: brl(sugerida),
+    meta_num: Math.round(meta),
+    livre_num: Math.round(livre),
     despesas_fixas: fixas.total,
     meta_poupanca: brl(meta),
     disponivel_variavel: brl(livre),
@@ -218,26 +270,51 @@ export function quantoPossoGastar(categoria?: string) {
   if (!orc.length) return { erro: "Ainda não há plano. Gere com gerar_plano (aplicar=true)." };
 
   const tx = db
-    .prepare(`SELECT descricao, valor, categoria FROM transacoes WHERE origem <> 'caju' AND tipo = 'despesa' AND data BETWEEN ? AND ?`)
-    .all(inicio, fim) as { descricao: string; valor: number; categoria: string }[];
+    .prepare(`SELECT id, descricao, valor, categoria, tipo FROM transacoes WHERE tipo IN ('despesa', 'receita') AND data BETWEEN ? AND ?`)
+    .all(inicio, fim) as { id: number; descricao: string; valor: number; categoria: string; tipo: string }[];
   const gasto = new Map<string, number>();
+  // ids dos lançamentos que entraram na conta, para o painel mostrar o que compõe cada número
+  const ids = new Map<string, number[]>();
+  const FORA_DO_CONSUMO = foraDoConsumo();
+  const deGasto = catsDeGasto();
+  // parcela de compra antiga é compromisso com data para acabar, não gasto novo do envelope
+  const parcelas = idsDeParcelas(inicio.slice(0, 7));
   for (const t of tx) {
-    if (FORA_DO_CONSUMO.includes(t.categoria) || fixas.has(chaveDescricao(t.descricao))) continue;
-    gasto.set(t.categoria, (gasto.get(t.categoria) ?? 0) + t.valor);
+    if (FORA_DO_CONSUMO.includes(t.categoria) || fixas.has(chaveDescricao(t.descricao)) || parcelas.has(t.id)) continue;
+    // estorno de compra abate o gasto da própria categoria
+    if (t.tipo === "receita" && !deGasto.has(t.categoria)) continue;
+    gasto.set(t.categoria, (gasto.get(t.categoria) ?? 0) + (t.tipo === "receita" ? -t.valor : t.valor));
+    ids.set(t.categoria, [...(ids.get(t.categoria) ?? []), t.id]);
   }
+
+  // gasto previsto (aniversário, viagem) fica reservado na categoria até a compra de verdade ser ligada a ele
+  const mes = inicio.slice(0, 7);
+  const ligados = new Set((db.prepare("SELECT ref FROM pagos WHERE mes = ?").all(mes) as { ref: string }[]).map((r) => r.ref));
+  const previstos = previstosDoMes(mes)
+    .filter((p) => p.tipo === "despesa" && !ligados.has(`previsto:${p.id}`))
+    .map((p) => ({ id: p.id, nome: p.nome, valor: p.valor, data: p.data, categoria: p.categoria ?? null }));
+  const reservado = new Map<string, number>();
+  for (const p of previstos) reservado.set(p.categoria ?? "", (reservado.get(p.categoria ?? "") ?? 0) + p.valor);
 
   const linhas = orc
     .filter((o) => !categoria || o.categoria === categoria.toLowerCase())
     .map((o) => {
       const g = gasto.get(o.categoria) ?? 0;
-      const restante = o.valor_mensal - g;
+      const res = reservado.get(o.categoria) ?? 0;
+      const restante = o.valor_mensal - g - res;
       return {
         categoria: o.categoria,
         limite: brl(o.valor_mensal),
         gasto: brl(g),
+        previsto: brl(res),
+        previsto_num: res,
         restante: brl(restante),
+        limite_num: o.valor_mensal,
+        gasto_num: Math.round(g * 100) / 100,
+        restante_num: Math.round(restante * 100) / 100,
         por_dia: brl(Math.max(restante, 0) / diasRestantes),
         uso_pct: Math.round((g / o.valor_mensal) * 100),
+        ids: ids.get(o.categoria) ?? [],
       };
     })
     .sort((a, b) => b.uso_pct - a.uso_pct);
@@ -245,33 +322,19 @@ export function quantoPossoGastar(categoria?: string) {
   const semOrc = [...gasto.entries()].filter(([c]) => !orc.some((o) => o.categoria === c));
   const totalLimite = orc.reduce((s, o) => s + o.valor_mensal, 0);
   const totalGasto = [...gasto.values()].reduce((s, v) => s + v, 0);
+  const totalPrevisto = previstos.reduce((s, p) => s + p.valor, 0);
+  const livre = totalLimite - totalGasto - totalPrevisto;
   return {
     dias_restantes: diasRestantes,
     total: {
       limite_variavel: brl(totalLimite),
       gasto_variavel: brl(totalGasto),
-      restante: brl(totalLimite - totalGasto),
-      por_dia: brl(Math.max(totalLimite - totalGasto, 0) / diasRestantes),
+      previsto: brl(totalPrevisto),
+      restante: brl(livre),
+      por_dia: brl(Math.max(livre, 0) / diasRestantes),
     },
+    previstos,
     categorias: linhas,
-    gastos_sem_limite: semOrc.map(([c, v]) => ({ categoria: c, gasto: brl(v) })),
+    gastos_sem_limite: semOrc.map(([c, v]) => ({ categoria: c, gasto: brl(v), gasto_num: Math.round(v * 100) / 100, ids: ids.get(c) ?? [] })),
   };
-}
-
-/** Categorias que passaram de 80% / 100% do limite no mês (para alertas automáticos). */
-export function alertasOrcamento(): { chave: string; texto: string }[] {
-  const r = quantoPossoGastar();
-  if ("erro" in r) return [];
-  const mes = mesAtual().inicio.slice(0, 7);
-  const out: { chave: string; texto: string }[] = [];
-  for (const c of r.categorias) {
-    if (c.uso_pct >= 100)
-      out.push({ chave: `alerta:${mes}:${c.categoria}:100`, texto: `🚨 Estourou o limite de *${c.categoria}*: ${c.gasto} de ${c.limite}.` });
-    else if (c.uso_pct >= 80)
-      out.push({
-        chave: `alerta:${mes}:${c.categoria}:80`,
-        texto: `⚠️ *${c.categoria}* em ${c.uso_pct}% do limite (${c.gasto} de ${c.limite}). Restam ${c.restante} — ${c.por_dia}/dia até o fim do mês.`,
-      });
-  }
-  return out;
 }

@@ -1,20 +1,18 @@
 {
   "name": "meu-assessor-claude",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Assistente pessoal no WhatsApp (Evolution API) com Claude: finanças (Open Finance via MeuPluggy), Google Agenda e lembretes.",
+  "description": "Painel pessoal de finanças (Open Finance via MeuPluggy, Caju) com conversa e classificação pelo Claude Code (assinatura, sem chave de API).",
   "type": "module",
   "engines": {
-    "node": ">=22.13"
+    "node": ">=24"
   },
   "scripts": {
-    "dev": "node --experimental-strip-types --watch src/index.ts",
-    "start": "node --experimental-strip-types src/index.ts",
+    "painel": "node --env-file=.env src/painel.ts",
+    "dev": "node --env-file=.env --watch src/painel.ts",
+    "start": "node src/painel.ts",
     "typecheck": "tsc --noEmit",
-    "setup:whatsapp": "node --experimental-strip-types scripts/setup-whatsapp.ts",
-    "setup:google": "node --experimental-strip-types scripts/google-auth.ts",
-    "sync:bancos": "node --experimental-strip-types scripts/sync-bancos.ts",
-    "painel": "node --env-file=.env src/painel.ts"
+    "sync:bancos": "node --env-file=.env scripts/sync-bancos.ts"
   },
   "devDependencies": {
     "@types/node": "^22.13.0",

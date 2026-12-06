@@ -1,78 +1,68 @@
-// Ferramentas (tool use) que o Claude pode chamar. Cada uma = schema JSON + função executora.
-import { db, CATEGORIAS } from "./db.ts";
+// Ferramentas financeiras que o chat do painel pode pedir. Cada uma = schema JSON + função executora.
+// O modelo só devolve JSON pedindo a ferramenta; quem valida e executa é o servidor (chat.ts).
+// Para criar uma capacidade nova, adicione uma entrada aqui.
+import { db } from "./db.ts";
 import { aprender } from "./categorizacao.ts";
+import { categoriaExiste, categoriasFora, criarCategoria, listarCategorias, nomesCategorias } from "./categorias.ts";
 import * as plano from "./planejamento.ts";
-import { has } from "./config.ts";
-import * as gcal from "./gcal.ts";
-import * as pluggy from "./pluggy.ts";
+import * as caixa from "./caixa.ts";
 import { agoraLocal, brl } from "./util.ts";
+import { lancarDoPrint, type ItemPrint, type SaldoPrint } from "./print.ts";
 
-export interface Contexto {
-  numero: string; // quem está falando (para lembretes)
-}
-
-type Exec = (input: any, ctx: Contexto) => Promise<unknown> | unknown;
-interface Ferramenta {
+type Schema = { type: "object"; properties: Record<string, any>; required?: string[] };
+export interface Ferramenta {
   name: string;
   description: string;
-  input_schema: Record<string, unknown>;
-  exec: Exec;
+  /** rótulo curto mostrado no chat ("Consultou lançamentos") */
+  rotulo: string;
+  input_schema: () => Schema;
+  /** altera dados (o painel recarrega depois) */
+  escreve?: boolean;
+  /** uso interno do servidor (ex.: lançamentos de um print): não é oferecida ao modelo */
+  interna?: boolean;
+  /** só executa depois que o usuário aperta o botão de confirmação no painel; devolve o texto do botão */
+  confirmar?: (input: any) => string;
+  exec: (input: any) => unknown;
 }
 
-const data = { type: "string", description: "Data YYYY-MM-DD" };
-const dataHora = { type: "string", description: "Data/hora ISO 8601 com offset, ex: 2026-12-05T15:00:00-03:00" };
+const data = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: "Data YYYY-MM-DD" };
+const categoria = () => ({ type: "string", enum: nomesCategorias() });
+const id = { type: "integer", minimum: 1 };
 
-const ferramentas: Ferramenta[] = [
-  // ---------------- FINANÇAS ----------------
-  {
-    name: "registrar_transacao",
-    description:
-      "Registra manualmente uma despesa ou receita (ex: dinheiro vivo, Pix recebido de alguém, gasto informado por foto de comprovante). Transações das contas conectadas via Open Finance já entram sozinhas.",
-    input_schema: {
-      type: "object",
-      properties: {
-        tipo: { type: "string", enum: ["despesa", "receita"] },
-        valor: { type: "number", description: "Valor positivo em reais" },
-        descricao: { type: "string" },
-        categoria: { type: "string", enum: [...CATEGORIAS] },
-        data: { ...data, description: "Data da transação (padrão: hoje)" },
-        conta: { type: "string", description: "Conta/meio de pagamento, opcional" },
-      },
-      required: ["tipo", "valor", "descricao", "categoria"],
-    },
-    exec: (i) => {
-      const d = i.data ?? agoraLocal().data;
-      const r = db
-        .prepare("INSERT INTO transacoes (tipo, valor, descricao, categoria, data, conta) VALUES (?, ?, ?, ?, ?, ?)")
-        .run(i.tipo, Math.abs(i.valor), i.descricao, i.categoria.toLowerCase(), d, i.conta ?? null);
-      return { ok: true, id: Number(r.lastInsertRowid), data: d };
-    },
-  },
+function transacao(id: number) {
+  return db.prepare("SELECT id, tipo, valor, descricao, categoria, data, conta FROM transacoes WHERE id = ?").get(id) as
+    | { id: number; tipo: string; valor: number; descricao: string; categoria: string; data: string; conta: string | null }
+    | undefined;
+}
+const dataBr = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
+
+export const ferramentas: Ferramenta[] = [
   {
     name: "listar_transacoes",
-    description: "Lista transações (manuais e do banco) num período, com filtros opcionais.",
-    input_schema: {
+    rotulo: "Consultou lançamentos",
+    description: "Lista lançamentos (manuais, do banco e do Caju) num período, com filtros opcionais. Devolve o id, que as outras ferramentas usam.",
+    input_schema: () => ({
       type: "object",
       properties: {
         de: data,
         ate: data,
         tipo: { type: "string", enum: ["despesa", "receita"] },
         categoria: { type: "string" },
-        busca: { type: "string", description: "Trecho da descrição" },
-        limite: { type: "integer", default: 30 },
+        busca: { type: "string", maxLength: 80, description: "Trecho da descrição" },
+        limite: { type: "integer", minimum: 1, maximum: 200 },
       },
       required: ["de", "ate"],
-    },
+    }),
     exec: (i) => {
       const where = ["data BETWEEN ? AND ?"];
       const args: (string | number)[] = [i.de, i.ate];
       if (i.tipo) (where.push("tipo = ?"), args.push(i.tipo));
-      if (i.categoria) (where.push("categoria = ?"), args.push(i.categoria.toLowerCase()));
+      if (i.categoria) (where.push("categoria = ?"), args.push(i.categoria));
       if (i.busca) (where.push("descricao LIKE ?"), args.push(`%${i.busca}%`));
-      args.push(Math.min(i.limite ?? 30, 200));
+      args.push(Math.min(i.limite ?? 40, 200));
       return db
         .prepare(
-          `SELECT id, tipo, valor, descricao, categoria, data, conta, origem FROM transacoes
+          `SELECT id, tipo, valor, descricao, categoria, data, conta, origem, pendente FROM transacoes
            WHERE ${where.join(" AND ")} ORDER BY data DESC, id DESC LIMIT ?`,
         )
         .all(...args);
@@ -80,269 +70,321 @@ const ferramentas: Ferramenta[] = [
   },
   {
     name: "resumo_financeiro",
+    rotulo: "Somou o período",
     description:
-      "Totais de receitas e despesas por categoria num período, comparando com orçamentos mensais definidos.",
-    input_schema: { type: "object", properties: { de: data, ate: data }, required: ["de", "ate"] },
+      "Totais de entradas e saídas por categoria num período, com o orçamento mensal de cada categoria. Categorias do grupo 'fora' (transferências, pagamento de fatura, investimentos) aparecem à parte e não entram nos totais.",
+    input_schema: () => ({ type: "object", properties: { de: data, ate: data }, required: ["de", "ate"] }),
     exec: (i) => {
+      const fora = new Set(categoriasFora());
       const porCat = db
         .prepare(
           `SELECT tipo, categoria, ROUND(SUM(valor),2) total, COUNT(*) qtd FROM transacoes
-           WHERE data BETWEEN ? AND ? AND categoria NOT IN ('pagamento de fatura')
-           GROUP BY tipo, categoria ORDER BY total DESC`,
+           WHERE data BETWEEN ? AND ? GROUP BY tipo, categoria ORDER BY total DESC`,
         )
         .all(i.de, i.ate) as { tipo: string; categoria: string; total: number; qtd: number }[];
       const orc = Object.fromEntries(
-        (db.prepare("SELECT categoria, valor_mensal FROM orcamentos").all() as any[]).map((o) => [
-          o.categoria,
-          o.valor_mensal,
-        ]),
+        (db.prepare("SELECT categoria, valor_mensal FROM orcamentos").all() as any[]).map((o) => [o.categoria, o.valor_mensal]),
       );
-      const receitas = porCat.filter((x) => x.tipo === "receita").reduce((s, x) => s + x.total, 0);
-      const despesas = porCat.filter((x) => x.tipo === "despesa").reduce((s, x) => s + x.total, 0);
+      const dentro = porCat.filter((x) => !fora.has(x.categoria));
+      const receitas = dentro.filter((x) => x.tipo === "receita").reduce((s, x) => s + x.total, 0);
+      const despesas = dentro.filter((x) => x.tipo === "despesa").reduce((s, x) => s + x.total, 0);
       return {
         periodo: `${i.de} a ${i.ate}`,
-        receitas: brl(receitas),
-        despesas: brl(despesas),
+        entradas: brl(receitas),
+        saidas: brl(despesas),
         saldo: brl(receitas - despesas),
-        categorias: porCat.map((x) => ({
-          ...x,
-          orcamento_mensal: x.tipo === "despesa" ? (orc[x.categoria] ?? null) : undefined,
-        })),
+        categorias: dentro.map((x) => ({ ...x, orcamento_mensal: x.tipo === "despesa" ? (orc[x.categoria] ?? null) : undefined })),
+        fora_dos_totais: porCat.filter((x) => fora.has(x.categoria)),
       };
     },
   },
   {
-    name: "apagar_transacao",
-    description: "Apaga uma transação pelo id (use listar_transacoes para achar o id). Confirme antes com o usuário.",
-    input_schema: { type: "object", properties: { id: { type: "integer" } }, required: ["id"] },
-    exec: (i) => ({ apagadas: Number(db.prepare("DELETE FROM transacoes WHERE id = ?").run(i.id).changes) }),
+    name: "registrar_transacao",
+    rotulo: "Registrou lançamento",
+    escreve: true,
+    description:
+      "Registra manualmente uma despesa ou receita (dinheiro vivo, Pix recebido de alguém...). Lançamentos das contas conectadas entram sozinhos: só registre o que não vai aparecer no extrato, ou quando o usuário pedir.",
+    input_schema: () => ({
+      type: "object",
+      properties: {
+        tipo: { type: "string", enum: ["despesa", "receita"] },
+        valor: { type: "number", exclusiveMinimum: 0, maximum: 1_000_000, description: "Valor positivo em reais" },
+        descricao: { type: "string", maxLength: 120 },
+        categoria: categoria(),
+        data: { ...data, description: "Data do lançamento (padrão: hoje)" },
+        conta: { type: "string", maxLength: 60, description: "Conta ou meio de pagamento, opcional" },
+      },
+      required: ["tipo", "valor", "descricao", "categoria"],
+    }),
+    exec: (i) => {
+      const d = i.data ?? agoraLocal().data;
+      const r = db
+        .prepare("INSERT INTO transacoes (tipo, valor, descricao, categoria, data, conta) VALUES (?, ?, ?, ?, ?, ?)")
+        .run(i.tipo, Math.round(i.valor * 100) / 100, i.descricao, i.categoria, d, i.conta ?? null);
+      return { ok: true, id: Number(r.lastInsertRowid), data: d };
+    },
   },
   {
     name: "editar_transacao",
+    rotulo: "Corrigiu lançamento",
+    escreve: true,
     description:
-      "Corrige categoria, descrição, valor ou data de uma transação. Ao corrigir a categoria, o sistema aprende: transações futuras e passadas do banco com a mesma descrição passam a usar essa categoria.",
-    input_schema: {
+      "Corrige categoria, descrição, valor ou data de um lançamento. Ao corrigir a categoria, o sistema aprende: lançamentos importados com a mesma descrição passam a usar essa categoria.",
+    input_schema: () => ({
       type: "object",
       properties: {
-        id: { type: "integer" },
-        categoria: { type: "string", enum: [...CATEGORIAS] },
-        descricao: { type: "string" },
-        valor: { type: "number" },
+        id,
+        categoria: categoria(),
+        descricao: { type: "string", maxLength: 120 },
+        valor: { type: "number", exclusiveMinimum: 0, maximum: 1_000_000 },
         data,
       },
       required: ["id"],
-    },
+    }),
     exec: (i) => {
-      const atual = db.prepare("SELECT descricao FROM transacoes WHERE id = ?").get(i.id) as { descricao: string } | undefined;
-      if (!atual) return { erro: "transação não encontrada" };
+      const atual = transacao(i.id);
+      if (!atual) return { erro: "lançamento não encontrado" };
       const sets: string[] = [];
       const args: (string | number)[] = [];
-      for (const k of ["categoria", "descricao", "valor", "data"] as const) {
-        if (i[k] != null) (sets.push(`${k} = ?`), args.push(k === "categoria" ? i[k].toLowerCase() : i[k]));
-      }
+      for (const k of ["categoria", "descricao", "valor", "data"] as const) if (i[k] != null) (sets.push(`${k} = ?`), args.push(i[k]));
       if (!sets.length) return { erro: "nada para alterar" };
       db.prepare(`UPDATE transacoes SET ${sets.join(", ")} WHERE id = ?`).run(...args, i.id);
-      const reclassificadas = i.categoria ? aprender(atual.descricao, i.categoria.toLowerCase()) : 0;
-      return { ok: true, regra_aprendida: !!i.categoria, outras_reclassificadas: reclassificadas };
+      const outras = i.categoria ? aprender(atual.descricao, i.categoria, i.id) : 0;
+      return { ok: true, regra_aprendida: !!i.categoria, outros_iguais_reclassificados: outras };
     },
   },
   {
-    name: "definir_orcamento",
-    description: "Define (ou remove, com valor 0) o orçamento mensal de uma categoria de despesa.",
-    input_schema: {
-      type: "object",
-      properties: { categoria: { type: "string" }, valor_mensal: { type: "number" } },
-      required: ["categoria", "valor_mensal"],
+    name: "apagar_transacao",
+    rotulo: "Pediu para apagar lançamento",
+    escreve: true,
+    description: "Apaga um lançamento pelo id. Não apaga na hora: o usuário confirma num botão do painel.",
+    input_schema: () => ({ type: "object", properties: { id }, required: ["id"] }),
+    confirmar: (i) => {
+      const t = transacao(i.id);
+      if (!t) throw new Error("lançamento não encontrado");
+      return `Apagar "${t.descricao}" · ${brl(t.valor)} em ${dataBr(t.data)}`;
     },
+    exec: (i) => ({ apagadas: Number(db.prepare("DELETE FROM transacoes WHERE id = ?").run(i.id).changes) }),
+  },
+  {
+    name: "definir_orcamento",
+    rotulo: "Ajustou orçamento",
+    escreve: true,
+    description: "Define o limite mensal de uma categoria de gasto (valor 0 tira o limite).",
+    input_schema: () => ({
+      type: "object",
+      properties: { categoria: categoria(), valor_mensal: { type: "number", minimum: 0, maximum: 1_000_000 } },
+      required: ["categoria", "valor_mensal"],
+    }),
     exec: (i) => {
-      const cat = i.categoria.toLowerCase();
-      if (!i.valor_mensal) db.prepare("DELETE FROM orcamentos WHERE categoria = ?").run(cat);
+      if (!i.valor_mensal) db.prepare("DELETE FROM orcamentos WHERE categoria = ?").run(i.categoria);
       else
         db.prepare(
           "INSERT INTO orcamentos (categoria, valor_mensal) VALUES (?, ?) ON CONFLICT(categoria) DO UPDATE SET valor_mensal = excluded.valor_mensal",
-        ).run(cat, i.valor_mensal);
+        ).run(i.categoria, i.valor_mensal);
       return { ok: true };
     },
   },
   {
     name: "saldos_bancarios",
-    description: "Saldo atual de cada conta conectada via Open Finance.",
-    input_schema: { type: "object", properties: {} },
-    exec: () => (has.pluggy() ? pluggy.saldos() : { erro: "Open Finance não configurado" }),
+    rotulo: "Viu os saldos",
+    description: "Saldo das contas, limites dos cartões e investimentos, conforme a última sincronização.",
+    input_schema: () => ({ type: "object", properties: {} }),
+    exec: () => ({
+      contas: db.prepare("SELECT nome, tipo, saldo, limite, disponivel, atualizado FROM contas ORDER BY nome").all(),
+      investimentos: db.prepare("SELECT nome, saldo, atualizado FROM investimentos ORDER BY saldo DESC").all(),
+    }),
   },
   {
-    name: "sincronizar_bancos",
-    description: "Força a importação das transações recentes das contas conectadas via Open Finance.",
-    input_schema: { type: "object", properties: { dias: { type: "integer", default: 30 } } },
-    exec: (i) => (has.pluggy() ? pluggy.sincronizar(i.dias) : { erro: "Open Finance não configurado" }),
+    name: "listar_categorias",
+    rotulo: "Viu as categorias",
+    description: "Lista as categorias com o grupo (despesa, receita ou fora dos totais) e quantos lançamentos cada uma tem.",
+    input_schema: () => ({ type: "object", properties: {} }),
+    exec: () => listarCategorias(),
+  },
+  {
+    name: "criar_categoria",
+    rotulo: "Criou categoria",
+    escreve: true,
+    description: "Cria uma categoria nova. Use só quando o usuário pedir ou concordar.",
+    input_schema: () => ({
+      type: "object",
+      properties: { nome: { type: "string", maxLength: 40 }, grupo: { type: "string", enum: ["despesa", "receita", "fora"] } },
+      required: ["nome"],
+    }),
+    exec: (i) => criarCategoria(i),
   },
 
   // ---------------- PLANEJAMENTO ----------------
   {
-    name: "detectar_despesas_fixas",
+    name: "ver_calendario",
+    rotulo: "Abriu o calendário",
+    description: "Saídas e entradas de um mês (YYYY-MM) na data em que o dinheiro realmente sai: faturas no vencimento, contas fixas e previstos.",
+    input_schema: () => ({ type: "object", properties: { mes: { type: "string", pattern: "^\\d{4}-\\d{2}$" } } }),
+    exec: (i) => {
+      const c = caixa.calendario(i.mes ?? agoraLocal().data.slice(0, 7));
+      return { ...c, eventos: c.eventos.map(({ itens, ...e }) => e) };
+    },
+  },
+  {
+    name: "ver_cartoes",
+    rotulo: "Conferiu os cartões",
+    description: "Por cartão: fatura aberta, fechamento, vencimento, melhor dia de compra, limite disponível e 'limiteReal' (quanto cabe sem apertar o mês em que a fatura vence). Inclui a projeção dos próximos 3 meses.",
+    input_schema: () => ({ type: "object", properties: {} }),
+    exec: () => caixa.resumoCartoes(),
+  },
+  {
+    name: "salvar_previsto",
+    rotulo: "Anotou no calendário",
+    escreve: true,
+    description: "Anota uma entrada esperada (13º, reembolso, venda), um gasto que a pessoa acha que vai ter (aniversário, presente, passeio) ou uma conta a pagar, com data. Preencha a categoria do gasto. Se disser que vai pagar no cartão, informe cartao (nome); sem isso conta como saída da conta. mensal=true repete todo mês.",
+    input_schema: () => ({
+      type: "object",
+      properties: {
+        tipo: { type: "string", enum: ["receita", "despesa"] },
+        nome: { type: "string", maxLength: 80 },
+        valor: { type: "number", exclusiveMinimum: 0, maximum: 1_000_000 },
+        data,
+        mensal: { type: "boolean" },
+        categoria: categoria(),
+        cartao: { type: "string", maxLength: 60 },
+      },
+      required: ["tipo", "nome", "valor", "data"],
+    }),
+    exec: (i) => caixa.salvarPrevisto(i),
+  },
+  {
+    name: "quanto_posso_gastar",
+    rotulo: "Conferiu o plano do mês",
+    description: "Quanto ainda dá para gastar neste mês (total e por categoria), quanto por dia até o fim do mês e o percentual usado de cada limite.",
+    input_schema: () => ({ type: "object", properties: { categoria: { type: "string" } } }),
+    exec: (i) => plano.quantoPossoGastar(i.categoria),
+  },
+  {
+    name: "gerar_plano",
+    rotulo: "Montou o plano",
+    escreve: true,
     description:
-      "Analisa os últimos 3 meses e sugere despesas que se repetem todo mês com valor parecido (aluguel, internet, academia, assinaturas). Mostre ao usuário e confirme antes de salvar.",
-    input_schema: { type: "object", properties: {} },
+      "Planejamento mensal: renda − despesas fixas − meta de poupança = disponível para o variável, distribuído em limites por categoria conforme o histórico. Rode com aplicar=false para mostrar a proposta; só use aplicar=true depois que o usuário aprovar (substitui todos os limites).",
+    input_schema: () => ({
+      type: "object",
+      properties: {
+        renda: { type: "number", exclusiveMinimum: 0 },
+        meta_poupanca: { type: "number", minimum: 0, description: "Quanto guardar por mês, em reais" },
+        meta_poupanca_pct: { type: "number", minimum: 0, maximum: 100 },
+        aplicar: { type: "boolean" },
+      },
+    }),
+    exec: (i) => plano.gerarPlano(i),
+  },
+  {
+    name: "listar_despesas_fixas",
+    rotulo: "Viu as contas fixas",
+    description: "Despesas fixas cadastradas (com id), o total mensal e se cada uma já foi paga neste mês.",
+    input_schema: () => ({ type: "object", properties: {} }),
+    exec: () => plano.listarFixas(),
+  },
+  {
+    name: "detectar_despesas_fixas",
+    rotulo: "Procurou contas fixas",
+    description: "Sugere despesas que se repetem todo mês com valor parecido. Mostre e confirme com o usuário antes de salvar.",
+    input_schema: () => ({ type: "object", properties: {} }),
     exec: () => plano.detectarFixas(),
   },
   {
     name: "salvar_despesa_fixa",
-    description: "Cadastra/atualiza uma despesa fixa mensal. Use a 'chave' devolvida por detectar_despesas_fixas quando houver.",
-    input_schema: {
+    rotulo: "Salvou conta fixa",
+    escreve: true,
+    description: "Cadastra ou atualiza uma despesa fixa mensal. Use a 'chave' devolvida por detectar_despesas_fixas quando houver.",
+    input_schema: () => ({
       type: "object",
       properties: {
-        nome: { type: "string" },
-        valor: { type: "number" },
-        categoria: { type: "string", enum: [...CATEGORIAS] },
-        dia: { type: "integer", description: "Dia do vencimento" },
-        chave: { type: "string" },
+        nome: { type: "string", maxLength: 120 },
+        valor: { type: "number", exclusiveMinimum: 0, maximum: 1_000_000 },
+        categoria: categoria(),
+        dia: { type: "integer", minimum: 1, maximum: 31 },
+        chave: { type: "string", maxLength: 120 },
       },
       required: ["nome", "valor", "categoria"],
-    },
+    }),
     exec: (i) => plano.salvarFixa(i),
   },
   {
-    name: "listar_despesas_fixas",
-    description: "Lista as despesas fixas cadastradas, o total mensal e se cada uma já foi paga neste mês.",
-    input_schema: { type: "object", properties: {} },
-    exec: () => plano.listarFixas(),
-  },
-  {
     name: "remover_despesa_fixa",
-    description: "Desativa uma despesa fixa pelo id.",
-    input_schema: { type: "object", properties: { id: { type: "integer" } }, required: ["id"] },
+    rotulo: "Pediu para remover conta fixa",
+    escreve: true,
+    description: "Tira uma despesa fixa do planejamento pelo id. Não remove na hora: o usuário confirma num botão do painel.",
+    input_schema: () => ({ type: "object", properties: { id }, required: ["id"] }),
+    confirmar: (i) => {
+      const f = db.prepare("SELECT nome, valor FROM despesas_fixas WHERE id = ? AND ativa = 1").get(i.id) as { nome: string; valor: number } | undefined;
+      if (!f) throw new Error("despesa fixa não encontrada");
+      return `Remover a conta fixa "${f.nome}" · ${brl(f.valor)}/mês`;
+    },
     exec: (i) => plano.removerFixa(i.id),
-  },
-  {
-    name: "gerar_plano",
-    description:
-      "Monta o planejamento mensal: renda − despesas fixas − meta de poupança = disponível para gastos variáveis, distribuído em limites por categoria conforme o histórico. Primeiro rode com aplicar=false para mostrar a proposta; só aplique (aplicar=true) depois que o usuário aprovar. Sem renda informada, usa a salva ou a média dos últimos 3 meses.",
-    input_schema: {
-      type: "object",
-      properties: {
-        renda: { type: "number", description: "Renda líquida mensal" },
-        meta_poupanca: { type: "number", description: "Quanto guardar por mês, em reais" },
-        meta_poupanca_pct: { type: "number", description: "Ou: percentual da renda para guardar" },
-        aplicar: { type: "boolean", default: false },
-      },
-    },
-    exec: (i) => plano.gerarPlano(i),
-  },
-  {
-    name: "quanto_posso_gastar",
-    description:
-      "Quanto ainda posso gastar neste mês (total do variável e por categoria), quanto por dia até o fim do mês e o percentual usado de cada limite.",
-    input_schema: { type: "object", properties: { categoria: { type: "string" } } },
-    exec: (i) => plano.quantoPossoGastar(i.categoria),
-  },
-
-  // ---------------- AGENDA ----------------
-  {
-    name: "criar_evento",
-    description: "Cria um evento no Google Agenda. Para dia inteiro, use inicio=YYYY-MM-DD.",
-    input_schema: {
-      type: "object",
-      properties: {
-        titulo: { type: "string" },
-        inicio: dataHora,
-        fim: { ...dataHora, description: "Fim (padrão: 1h após o início)" },
-        descricao: { type: "string" },
-        local: { type: "string" },
-        lembrete_minutos: { type: "integer", description: "Notificação X minutos antes" },
-      },
-      required: ["titulo", "inicio"],
-    },
-    exec: (i) => gcal.criarEvento(i),
-  },
-  {
-    name: "listar_eventos",
-    description: "Lista eventos do Google Agenda entre duas datas/horas.",
-    input_schema: {
-      type: "object",
-      properties: { de: dataHora, ate: dataHora, busca: { type: "string" } },
-      required: ["de", "ate"],
-    },
-    exec: (i) => gcal.listarEventos(i.de, i.ate, i.busca),
-  },
-  {
-    name: "atualizar_evento",
-    description: "Altera título, horário, descrição ou local de um evento (precisa do id).",
-    input_schema: {
-      type: "object",
-      properties: {
-        id: { type: "string" },
-        titulo: { type: "string" },
-        inicio: dataHora,
-        fim: dataHora,
-        descricao: { type: "string" },
-        local: { type: "string" },
-      },
-      required: ["id"],
-    },
-    exec: (i) => gcal.atualizarEvento(i.id, i),
-  },
-  {
-    name: "apagar_evento",
-    description: "Remove um evento do Google Agenda. Confirme antes com o usuário.",
-    input_schema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
-    exec: async (i) => (await gcal.apagarEvento(i.id), { ok: true }),
-  },
-
-  // ---------------- LEMBRETES (enviados pelo próprio WhatsApp) ----------------
-  {
-    name: "criar_lembrete",
-    description: "Agenda uma mensagem de lembrete no WhatsApp do usuário para um horário específico.",
-    input_schema: {
-      type: "object",
-      properties: { texto: { type: "string" }, quando: dataHora },
-      required: ["texto", "quando"],
-    },
-    exec: (i, ctx) => {
-      const quando = new Date(i.quando);
-      if (isNaN(+quando)) return { erro: "data inválida" };
-      if (+quando < Date.now()) return { erro: "horário já passou" };
-      const r = db
-        .prepare("INSERT INTO lembretes (numero, texto, quando) VALUES (?, ?, ?)")
-        .run(ctx.numero, i.texto, quando.toISOString());
-      return { ok: true, id: Number(r.lastInsertRowid) };
-    },
-  },
-  {
-    name: "listar_lembretes",
-    description: "Lista lembretes pendentes.",
-    input_schema: { type: "object", properties: {} },
-    exec: (_i, ctx) =>
-      db
-        .prepare("SELECT id, texto, quando FROM lembretes WHERE enviado = 0 AND numero = ? ORDER BY quando")
-        .all(ctx.numero),
-  },
-  {
-    name: "cancelar_lembrete",
-    description: "Cancela um lembrete pendente pelo id.",
-    input_schema: { type: "object", properties: { id: { type: "integer" } }, required: ["id"] },
-    exec: (i, ctx) => ({
-      cancelados: Number(
-        db.prepare("DELETE FROM lembretes WHERE id = ? AND numero = ? AND enviado = 0").run(i.id, ctx.numero).changes,
-      ),
-    }),
   },
 ];
 
-/** Schemas no formato da API do Claude (sem a função exec). */
-export function definicoes() {
-  const ativas = ferramentas.filter((f) => {
-    if (["criar_evento", "listar_eventos", "atualizar_evento", "apagar_evento"].includes(f.name)) return has.google();
-    return true;
-  });
-  return ativas.map(({ name, description, input_schema }) => ({ name, description, input_schema }));
-}
+// Botão de confirmação dos lançamentos lidos de um print no chat (print.ts). Os itens já foram conferidos lá.
+ferramentas.push({
+  name: "lancar_compras_print",
+  rotulo: "Leu o print",
+  escreve: true,
+  interna: true,
+  description: "Interno: lança os itens lidos de um print depois da confirmação.",
+  input_schema: () => ({ type: "object", properties: { itens: { type: "array" }, saldo: {} }, required: ["itens"] }),
+  confirmar: (i) => {
+    const l = i.itens as ItemPrint[];
+    const s = i.saldo as SaldoPrint | null;
+    if (!l.length) return `Atualizar o saldo de ${s!.conta} para ${brl(s!.valor)}`;
+    return `Lançar ${l.length} ${l.length === 1 ? "item" : "itens"} do print · ${brl(l.reduce((t, x) => t + x.valor, 0))}${s ? ` · saldo ${brl(s.valor)}` : ""}`;
+  },
+  exec: (i) => lancarDoPrint(i.itens as ItemPrint[], (i.saldo as SaldoPrint | null) ?? null),
+});
 
-export async function executar(nome: string, input: unknown, ctx: Contexto): Promise<string> {
-  const f = ferramentas.find((x) => x.name === nome);
-  if (!f) return JSON.stringify({ erro: `ferramenta desconhecida: ${nome}` });
-  try {
-    return JSON.stringify(await f.exec(input ?? {}, ctx));
-  } catch (e) {
-    return JSON.stringify({ erro: (e as Error).message });
+export const ferramenta = (nome: string) => ferramentas.find((f) => f.name === nome);
+// só as que o modelo do chat pode pedir
+export const ferramentasDoModelo = () => ferramentas.filter((f) => !f.interna);
+
+/**
+ * Confere o pedido do modelo contra o schema (tipos, enum, faixas, obrigatórios) e devolve
+ * só os campos conhecidos. O erro volta para o modelo corrigir.
+ */
+export function validar(f: Ferramenta, entrada: unknown): Record<string, unknown> {
+  const s = f.input_schema();
+  if (entrada == null || typeof entrada !== "object" || Array.isArray(entrada)) throw new Error("argumentos devem ser um objeto");
+  const e = entrada as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const [k, p] of Object.entries(s.properties)) {
+    let v = e[k];
+    if (v == null || v === "") continue;
+    if (p.type === "integer" || p.type === "number") {
+      if (typeof v === "string" && /^-?\d+([.,]\d+)?$/.test(v.trim())) v = Number(v.trim().replace(",", "."));
+      if (typeof v !== "number" || !Number.isFinite(v)) throw new Error(`${k} deve ser número`);
+      if (p.type === "integer" && !Number.isInteger(v)) throw new Error(`${k} deve ser inteiro`);
+      if (p.minimum != null && v < p.minimum) throw new Error(`${k} abaixo do mínimo`);
+      if (p.exclusiveMinimum != null && v <= p.exclusiveMinimum) throw new Error(`${k} deve ser maior que ${p.exclusiveMinimum}`);
+      if (p.maximum != null && v > p.maximum) throw new Error(`${k} acima do máximo`);
+    } else if (p.type === "boolean") {
+      if (typeof v !== "boolean") throw new Error(`${k} deve ser true ou false`);
+    } else if (p.type === "string") {
+      if (typeof v !== "string") throw new Error(`${k} deve ser texto`);
+      v = v.trim();
+      if (p.enum && !p.enum.includes(v)) {
+        const min = (v as string).toLowerCase();
+        if (p.enum.includes(min)) v = min;
+        else throw new Error(`${k} inválido: use um de ${p.enum.join(", ")}`);
+      }
+      if (p.pattern && !new RegExp(p.pattern).test(v as string)) throw new Error(`${k} em formato inválido`);
+      if (p.maxLength && (v as string).length > p.maxLength) throw new Error(`${k} longo demais`);
+      if (!v) continue;
+    }
+    out[k] = v;
   }
+  for (const req of s.required ?? []) if (out[req] == null) throw new Error(`falta o campo ${req}`);
+  // filtro de categoria livre (listar_transacoes, quanto_posso_gastar) precisa existir
+  if (typeof out.categoria === "string") {
+    out.categoria = out.categoria.toLowerCase();
+    if (!categoriaExiste(out.categoria)) throw new Error(`categoria inexistente: ${out.categoria}`);
+  }
+  return out;
 }

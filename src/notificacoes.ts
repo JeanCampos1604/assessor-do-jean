@@ -1,0 +1,231 @@
+// Notificações no iPhone (Web Push do app instalado na Tela de Início) e a rotina de 30 em 30 min.
+// Sem biblioteca: VAPID (RFC 8292) e cifragem aes128gcm (RFC 8291) com node:crypto.
+// O conteúdo vai cifrado: o serviço de push (Apple, Google, Microsoft) entrega, mas não consegue ler.
+import { createCipheriv, createECDH, createPrivateKey, createPublicKey, generateKeyPairSync, hkdfSync, randomBytes, sign } from "node:crypto";
+import { db, getParam, setParam } from "./db.ts";
+import { has } from "./config.ts";
+import { categoriasFora } from "./categorias.ts";
+import { quantoPossoGastar } from "./planejamento.ts";
+import { avisos } from "./caixa.ts";
+import { sincronizar } from "./pluggy.ts";
+import { agoraLocal, brl, log } from "./util.ts";
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS push_inscricoes (endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL, criado_em TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS push_enviados (chave TEXT PRIMARY KEY, quando TEXT NOT NULL DEFAULT (datetime('now')));
+`);
+
+// ---------- chaves VAPID (geradas uma vez, guardadas no banco) ----------
+const b64u = (b: Buffer) => b.toString("base64url");
+let cacheVapid: { priv: ReturnType<typeof createPrivateKey>; pub: Buffer } | undefined;
+function vapid() {
+  if (cacheVapid) return cacheVapid;
+  let pem = getParam("vapid_privado");
+  if (!pem) {
+    pem = generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({ type: "pkcs8", format: "pem" }) as string;
+    setParam("vapid_privado", pem);
+  }
+  const priv = createPrivateKey(pem);
+  const { x, y } = createPublicKey(priv).export({ format: "jwk" }) as { x: string; y: string };
+  cacheVapid = { priv, pub: Buffer.concat([Buffer.from([4]), Buffer.from(x, "base64url"), Buffer.from(y, "base64url")]) };
+  return cacheVapid;
+}
+export const chavePublica = () => b64u(vapid().pub);
+
+function autorizacao(endpoint: string) {
+  const { priv, pub } = vapid();
+  const parte = (o: object) => b64u(Buffer.from(JSON.stringify(o)));
+  // contato genérico: não manda e-mail nem nome do dono para o serviço de push
+  const corpo = `${parte({ typ: "JWT", alg: "ES256" })}.${parte({
+    aud: new URL(endpoint).origin,
+    exp: Math.floor(Date.now() / 1000) + 12 * 3600,
+    sub: process.env.PUSH_CONTATO || "mailto:assessor@example.com",
+  })}`;
+  const assinatura = sign("sha256", Buffer.from(corpo), { key: priv, dsaEncoding: "ieee-p1363" });
+  return `vapid t=${corpo}.${b64u(assinatura)}, k=${b64u(pub)}`;
+}
+
+function cifrar(texto: string, p256dh: string, auth: string): Buffer {
+  const ua = Buffer.from(p256dh, "base64url");
+  const ecdh = createECDH("prime256v1");
+  const nossa = ecdh.generateKeys();
+  const ikm = Buffer.from(hkdfSync("sha256", ecdh.computeSecret(ua), Buffer.from(auth, "base64url"), Buffer.concat([Buffer.from("WebPush: info\0"), ua, nossa]), 32));
+  const sal = randomBytes(16);
+  const cek = Buffer.from(hkdfSync("sha256", ikm, sal, Buffer.from("Content-Encoding: aes128gcm\0"), 16));
+  const nonce = Buffer.from(hkdfSync("sha256", ikm, sal, Buffer.from("Content-Encoding: nonce\0"), 12));
+  const c = createCipheriv("aes-128-gcm", cek, nonce);
+  const cifrado = Buffer.concat([c.update(Buffer.concat([Buffer.from(texto), Buffer.from([2])])), c.final(), c.getAuthTag()]);
+  const rs = Buffer.alloc(4);
+  rs.writeUInt32BE(4096);
+  return Buffer.concat([sal, rs, Buffer.from([nossa.length]), nossa, cifrado]);
+}
+
+// ---------- inscrições ----------
+// só serviços de push conhecidos: o servidor nunca faz POST para um endereço qualquer
+const SERVICOS = [/\.push\.apple\.com$/, /^fcm\.googleapis\.com$/, /\.notify\.windows\.com$/, /^updates\.push\.services\.mozilla\.com$/];
+
+export function inscrever(p: { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } }) {
+  const endpoint = String(p.endpoint ?? "");
+  const p256dh = String(p.keys?.p256dh ?? "");
+  const auth = String(p.keys?.auth ?? "");
+  let url: URL;
+  try {
+    url = new URL(endpoint);
+  } catch {
+    throw new Error("Inscrição inválida");
+  }
+  if (url.protocol !== "https:" || !SERVICOS.some((r) => r.test(url.hostname))) throw new Error("Serviço de notificação não reconhecido");
+  if (Buffer.from(p256dh, "base64url").length !== 65 || Buffer.from(auth, "base64url").length !== 16) throw new Error("Inscrição inválida");
+  db.prepare("INSERT OR REPLACE INTO push_inscricoes (endpoint, p256dh, auth) VALUES (?, ?, ?)").run(endpoint, p256dh, auth);
+  return { ok: true };
+}
+
+export function desinscrever(p: { endpoint?: unknown }) {
+  db.prepare("DELETE FROM push_inscricoes WHERE endpoint = ?").run(String(p.endpoint ?? ""));
+  return { ok: true };
+}
+
+export interface Notificacao { titulo: string; texto: string; url?: string; tag?: string; urgente?: boolean }
+
+export async function enviar(n: Notificacao) {
+  const inscricoes = db.prepare("SELECT endpoint, p256dh, auth FROM push_inscricoes").all() as { endpoint: string; p256dh: string; auth: string }[];
+  let enviadas = 0;
+  for (const i of inscricoes) {
+    try {
+      const r = await fetch(i.endpoint, {
+        method: "POST",
+        headers: {
+          TTL: "43200",
+          Urgency: n.urgente ? "high" : "normal",
+          "Content-Encoding": "aes128gcm",
+          "Content-Type": "application/octet-stream",
+          Authorization: autorizacao(i.endpoint),
+        },
+        body: new Uint8Array(cifrar(JSON.stringify({ titulo: n.titulo, texto: n.texto, url: n.url ?? "/", tag: n.tag }), i.p256dh, i.auth)),
+      });
+      // 404/410: o aparelho desinstalou o app ou desligou as notificações
+      if (r.status === 404 || r.status === 410) db.prepare("DELETE FROM push_inscricoes WHERE endpoint = ?").run(i.endpoint);
+      else if (!r.ok) log("push:", r.status, (await r.text()).slice(0, 200));
+      else enviadas++;
+    } catch (e) {
+      log("push:", (e as Error).message);
+    }
+  }
+  return { enviadas, aparelhos: inscricoes.length };
+}
+
+/** Envia só se essa chave ainda não foi avisada (evita repetir o mesmo aviso a cada 30 min). */
+async function umaVez(chave: string, n: Notificacao) {
+  if (db.prepare("SELECT 1 FROM push_enviados WHERE chave = ?").get(chave)) return;
+  db.prepare("INSERT INTO push_enviados (chave) VALUES (?)").run(chave);
+  await enviar(n);
+}
+
+export const temAparelho = () => !!db.prepare("SELECT 1 FROM push_inscricoes LIMIT 1").get();
+const horaDeAvisar = () => {
+  const h = Number(agoraLocal().hora.slice(0, 2));
+  return h >= 7 && h < 22; // de madrugada guarda; sai tudo junto às 7h
+};
+const loja = (d: string) => d.split("|").pop()!.trim();
+
+// ---------- tempo real: Caju ----------
+export async function compraCaju(c: { valor: number; loja: string; conta: string; saldo: number }) {
+  if (!temAparelho()) return;
+  await enviar({ titulo: `${brl(c.valor)} em ${c.loja}`, texto: `${c.conta}: sobram ${brl(c.saldo)}.`, url: "/#trans", tag: "caju" });
+}
+
+// ---------- depois de cada sincronização: gastos e entradas novos ----------
+function restanteDe(categoria: string) {
+  const s = quantoPossoGastar(categoria) as any;
+  const c = s?.categorias?.[0];
+  if (!c) return null;
+  const r = Number(String(c.restante).replace(/[^\d,-]/g, "").replace(",", "."));
+  return r >= 0 ? `${categoria}: restam ${c.restante} este mês` : `${categoria}: passou ${brl(-r)} do limite`;
+}
+
+export async function lancamentosNovos() {
+  const ultimo = Number(getParam("push_ultimo_id") ?? -1);
+  const maior = (db.prepare("SELECT COALESCE(MAX(id), 0) m FROM transacoes").get() as { m: number }).m;
+  // primeira vez: começa daqui, sem avisar o histórico inteiro
+  if (ultimo < 0 || !temAparelho()) return setParam("push_ultimo_id", maior);
+  if (!horaDeAvisar()) return;
+  const fora = categoriasFora();
+  const novos = (db
+    .prepare("SELECT id, tipo, valor, descricao, categoria, conta_id, data, fatura FROM transacoes WHERE id > ? AND origem = 'pluggy' ORDER BY id")
+    .all(ultimo) as { id: number; tipo: string; valor: number; descricao: string; categoria: string; conta_id: string; data: string; fatura: string | null }[])
+    .filter((t) => !fora.includes(t.categoria) && !(t.tipo === "receita" && t.fatura))
+    // um lançamento pendente que vira efetivado ganha outro id: a chave evita avisar duas vezes
+    .filter((t) => !db.prepare("SELECT 1 FROM push_enviados WHERE chave = ?").get(`tx:${t.conta_id}:${t.descricao}:${t.valor}:${t.data}`));
+  setParam("push_ultimo_id", maior);
+  for (const t of novos) db.prepare("INSERT OR IGNORE INTO push_enviados (chave) VALUES (?)").run(`tx:${t.conta_id}:${t.descricao}:${t.valor}:${t.data}`);
+
+  const gastos = novos.filter((t) => t.tipo === "despesa");
+  const entradas = novos.filter((t) => t.tipo === "receita");
+  for (const t of entradas) await enviar({ titulo: `Entrou ${brl(t.valor)}`, texto: loja(t.descricao), url: "/#trans", tag: `tx${t.id}` });
+  if (gastos.length && gastos.length <= 3)
+    for (const t of gastos)
+      await enviar({ titulo: `${brl(t.valor)} em ${loja(t.descricao)}`, texto: restanteDe(t.categoria) ?? t.categoria, url: "/#plano", tag: `tx${t.id}` });
+  else if (gastos.length) {
+    const cats = [...new Set(gastos.map((t) => t.categoria))].slice(0, 3);
+    await enviar({
+      titulo: `${gastos.length} gastos novos · ${brl(gastos.reduce((s, t) => s + t.valor, 0))}`,
+      texto: cats.map((c) => restanteDe(c) ?? c).join(" · "),
+      url: "/#plano",
+      tag: "gastos",
+    });
+  }
+}
+
+// ---------- avisos do calendário e do orçamento ----------
+async function avisosDoDia() {
+  if (!temAparelho() || !horaDeAvisar()) return;
+  for (const a of avisos()) await umaVez(a.chave, { titulo: a.titulo[0].toUpperCase() + a.titulo.slice(1), texto: a.texto, url: "/#plano", urgente: a.nivel === "urgente" });
+}
+
+// ---------- rotina ----------
+let emAndamento: Promise<unknown> | null = null;
+
+/** Sincroniza (uma de cada vez, pelo botão ou pela rotina) e avisa o que for novo. */
+export function sincronizarEAvisar(dias?: number) {
+  if (emAndamento) throw new Error("Já existe uma sincronização em andamento");
+  emAndamento = (async () => {
+    try {
+      const r = await sincronizar(dias);
+      setParam("ultima_sincronizacao", new Date().toISOString());
+      await lancamentosNovos().catch((e) => log("push:", e.message));
+      return r;
+    } finally {
+      emAndamento = null;
+    }
+  })();
+  return emAndamento;
+}
+
+async function rodada() {
+  try {
+    if (has.pluggy() && !emAndamento) await sincronizarEAvisar();
+  } catch (e) {
+    log("rotina:", (e as Error).message);
+    await umaVez(`erro-sync:${agoraLocal().data}`, { titulo: "Não consegui buscar os bancos", texto: "Abra o app e toque em Sincronizar ou Atualizar no banco." }).catch(() => {});
+  }
+  await avisosDoDia().catch((e) => log("push:", e.message));
+  db.prepare("DELETE FROM push_enviados WHERE quando < datetime('now', '-90 days')").run();
+}
+
+export function iniciarRotina() {
+  // sinal de vida a cada minuto: ao subir de novo, sabe por quanto tempo o app ficou fora
+  const vivo = getParam("vivo_em");
+  setParam("vivo_em", new Date().toISOString());
+  setInterval(() => setParam("vivo_em", new Date().toISOString()), 60_000);
+  if (vivo && Date.now() - Date.parse(vivo) > 10 * 60_000) {
+    const desde = new Date(vivo).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+    log(`O app ficou fora desde ${desde}`);
+    setTimeout(() => {
+      if (temAparelho())
+        enviar({ titulo: "O app voltou", texto: `Ficou fora desde ${desde}. Compras do Caju desse tempo entram pela diferença do saldo na próxima notificação.`, url: "/", tag: "voltou" }).catch(() => {});
+    }, 30_000);
+  }
+  setTimeout(rodada, 2 * 60_000);
+  setInterval(rodada, 30 * 60_000);
+  log("Rotina: sincroniza e avisa a cada 30 min");
+}

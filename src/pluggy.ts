@@ -3,6 +3,7 @@
 import { config, has } from "./config.ts";
 import { db } from "./db.ts";
 import { fetchJson, log, agoraLocal, somaDias } from "./util.ts";
+import { setTimeout as esperar } from "node:timers/promises";
 import { categoriaPorRegra, classificarPendentes, PENDENTE } from "./categorizacao.ts";
 
 const API = "https://api.pluggy.ai";
@@ -47,15 +48,60 @@ export async function saldos(): Promise<{ conta: string; tipo: string; saldo: nu
   return (await contas()).map((c) => ({ conta: c.marketingName || c.name, tipo: c.type, saldo: c.balance }));
 }
 
+// cada conexão do MeuPluggy é um banco; o nome da conta diz qual
+const BANCO_DA_CONTA: [string, RegExp][] = [["nubank", /\bnu\b|nubank/i], ["inter", /\binter\b/i], ["santander", /santander/i]];
+
+/**
+ * O robô pede ao MeuPluggy que busque no banco; quando ele termina, a conexão deste app
+ * (que espelha o MeuPluggy e não aceita pedido de atualização pela API) muda a data de atualização.
+ * Acompanha cada banco até essa data passar do momento do pedido.
+ */
+export async function acompanharItens(
+  bancos: string[],
+  desde: (banco: string) => number,
+  aviso: (banco: string, s: "trazendo" | "atualizado" | "falhou" | "demorou") => void,
+  prazo = 8 * 60_000,
+) {
+  const pendentes = new Map<string, string>();
+  for (const itemId of config.pluggy.itemIds) {
+    const nomes = (await papi<{ results: Conta[] }>(`/accounts?itemId=${itemId}`)).results.map((c) => c.marketingName || c.name).join(" ");
+    const banco = BANCO_DA_CONTA.find(([, re]) => re.test(nomes))?.[0];
+    if (banco && bancos.includes(banco)) pendentes.set(itemId, banco);
+  }
+  const fim = Date.now() + prazo;
+  while (pendentes.size && Date.now() < fim) {
+    for (const [itemId, banco] of pendentes) {
+      const i = await papi<{ status: string; lastUpdatedAt?: string }>(`/items/${itemId}`).catch(() => null);
+      if (!i) continue;
+      if (i.status === "UPDATING") aviso(banco, "trazendo");
+      else if (Date.parse(i.lastUpdatedAt ?? "") >= desde(banco)) {
+        pendentes.delete(itemId);
+        aviso(banco, i.status === "UPDATED" ? "atualizado" : "falhou");
+      }
+    }
+    if (pendentes.size) await esperar(10_000);
+  }
+  for (const banco of pendentes.values()) aviso(banco, "demorou");
+}
+
 /** Guarda saldos, limites e investimentos ativos, com a data em que a Pluggy atualizou cada banco. */
 async function guardarPosicao() {
   const contasNovas: any[][] = [];
   const invNovos: any[][] = [];
+  const cartoesNovos: any[][] = [];
   for (const itemId of config.pluggy.itemIds) {
     const item = await papi<{ lastUpdatedAt?: string }>(`/items/${itemId}`);
     const quando = item.lastUpdatedAt ?? null;
     for (const c of (await papi<{ results: any[] }>(`/accounts?itemId=${itemId}`)).results)
+{
+      if (c.type === "CREDIT") {
+        const d = c.creditData ?? {};
+        // o limite que a pessoa definiu no app do banco vale mais que o limite aprovado
+        const proprio = d.disaggregatedCreditLimits?.find((l: any) => l.consolidationType === "CONSOLIDADO")?.customizedLimitAmount;
+        cartoesNovos.push([c.id, d.balanceDueDate ? Number(String(d.balanceDueDate).slice(8, 10)) : null, proprio ?? d.creditLimit ?? null]);
+      }
       contasNovas.push([c.id, c.marketingName || c.name, c.type, c.balance, c.creditData?.creditLimit ?? null, c.creditData?.availableCreditLimit ?? null, quando]);
+    }
     for (const i of (await papi<{ results: any[] }>(`/investments?itemId=${itemId}`)).results)
       if (i.balance > 0) invNovos.push([i.id, i.name, i.balance, quando]);
   }
@@ -63,6 +109,11 @@ async function guardarPosicao() {
   db.exec("DELETE FROM contas WHERE id NOT LIKE 'caju-%'; DELETE FROM investimentos");
   const c = db.prepare("INSERT OR REPLACE INTO contas VALUES (?, ?, ?, ?, ?, ?, ?)");
   for (const l of contasNovas) c.run(...l);
+  const k = db.prepare(
+    `INSERT INTO cartoes (conta_id, venc_banco, limite_banco) VALUES (?, ?, ?)
+     ON CONFLICT(conta_id) DO UPDATE SET venc_banco = excluded.venc_banco, limite_banco = excluded.limite_banco`,
+  );
+  for (const l of cartoesNovos) k.run(...l);
   const i = db.prepare("INSERT OR REPLACE INTO investimentos VALUES (?, ?, ?, ?)");
   for (const l of invNovos) i.run(...l);
 }

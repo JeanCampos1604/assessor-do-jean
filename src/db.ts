@@ -4,7 +4,8 @@ import { dirname } from "node:path";
 import { config } from "./config.ts";
 
 mkdirSync(dirname(config.dbPath), { recursive: true });
-export const db = new DatabaseSync(config.dbPath);
+// timeout: espera até 5 s quando outro processo (sincronização, script) está gravando, em vez de falhar na hora
+export const db = new DatabaseSync(config.dbPath, { timeout: 5000 });
 
 db.exec(`
 PRAGMA journal_mode = WAL;
@@ -28,6 +29,7 @@ CREATE TABLE IF NOT EXISTS orcamentos (
   valor_mensal REAL NOT NULL
 );
 
+-- lembretes e mensagens: legado do bot de WhatsApp (removido); as tabelas ficam para não perder dados
 CREATE TABLE IF NOT EXISTS lembretes (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   numero     TEXT NOT NULL,
@@ -95,6 +97,40 @@ CREATE TABLE IF NOT EXISTS contas (
 CREATE TABLE IF NOT EXISTS investimentos (id TEXT PRIMARY KEY, nome TEXT NOT NULL, saldo REAL NOT NULL, atualizado TEXT);
 `);
 
+// planejamento de caixa: ajustes de cartão, entradas e contas previstas, pagamentos marcados à mão
+db.exec(`
+CREATE TABLE IF NOT EXISTS cartoes (
+  conta_id TEXT PRIMARY KEY, venc_banco INTEGER, limite_banco REAL, venc INTEGER, fecha INTEGER
+);
+CREATE TABLE IF NOT EXISTS previstos (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tipo TEXT NOT NULL CHECK (tipo IN ('receita','despesa')),
+  nome TEXT NOT NULL, valor REAL NOT NULL, data TEXT NOT NULL,
+  mensal INTEGER NOT NULL DEFAULT 0, ativo INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS pagos (ref TEXT NOT NULL, mes TEXT NOT NULL, PRIMARY KEY (ref, mes));
+`);
+{
+  const fx = (db.prepare("PRAGMA table_info(despesas_fixas)").all() as { name: string }[]).map((c) => c.name);
+  // dia = vencimento; dia_desconto = último dia para pagar `valor`; depois disso custa `valor_cheio`
+  if (!fx.includes("dia_desconto")) db.exec("ALTER TABLE despesas_fixas ADD COLUMN dia_desconto INTEGER");
+  if (!fx.includes("valor_cheio")) db.exec("ALTER TABLE despesas_fixas ADD COLUMN valor_cheio REAL");
+}
+
+// gasto/entrada prevista: categoria, cartão em que será pago e o lançamento real que a confirmou
+{
+  const coluna = (tabela: string, nome: string, tipo: string) => {
+    if (!(db.prepare(`PRAGMA table_info(${tabela})`).all() as { name: string }[]).some((c) => c.name === nome))
+      db.exec(`ALTER TABLE ${tabela} ADD COLUMN ${nome} ${tipo}`);
+  };
+  coluna("previstos", "categoria", "TEXT");
+  coluna("previstos", "cartao", "TEXT");
+  coluna("pagos", "tx_id", "INTEGER");
+  coluna("pagos", "valor_real", "REAL");
+  coluna("pagos", "no_cartao", "INTEGER");
+}
+db.exec("CREATE TABLE IF NOT EXISTS boletos (ref TEXT NOT NULL, mes TEXT NOT NULL, codigo TEXT NOT NULL, PRIMARY KEY (ref, mes))");
+
 export function getParam(nome: string): string | undefined {
   return (db.prepare("SELECT valor FROM parametros WHERE nome = ?").get(nome) as { valor: string } | undefined)?.valor;
 }
@@ -117,30 +153,78 @@ export function chaveDescricao(desc: string): string {
     .join(" ");
 }
 
-export const CATEGORIAS = [
-  "mercado", "alimentação", "transporte", "moradia", "contas da casa", "saúde", "educação", "lazer",
-  "compras", "assinaturas", "cuidados pessoais", "pets", "presentes e doações", "taxas e impostos",
-  "salário", "renda extra", "investimentos", "transferências", "pagamento de fatura", "outros",
-] as const;
-
-// ---------- histórico de conversa ----------
-export function salvarMensagem(numero: string, papel: "user" | "assistant", texto: string) {
-  db.prepare("INSERT INTO mensagens (numero, papel, texto) VALUES (?, ?, ?)").run(numero, papel, texto);
+/**
+ * Chave das regras aprendidas: a descrição inteira normalizada, sem números de parcela.
+ * "Transferência enviada pelo Pix|FULANO" e "Compra no débito|LOJA" precisam do destinatário/loja,
+ * senão uma correção em um Pix vira regra para todos os Pix.
+ */
+export function chaveRegra(desc: string): string {
+  return desc
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/[^a-z ]+/g, " ")
+    .split(/\s+/)
+    .filter((w) => w.length > 1)
+    .slice(0, 8)
+    .join(" ");
 }
 
-export function historico(numero: string, limite = 16): { papel: "user" | "assistant"; texto: string }[] {
-  const rows = db
-    .prepare("SELECT papel, texto FROM mensagens WHERE numero = ? ORDER BY id DESC LIMIT ?")
-    .all(numero, limite) as { papel: "user" | "assistant"; texto: string }[];
-  return rows.reverse();
+// Categorias iniciais. A lista viva fica na tabela `categorias` (gestão pelo painel).
+// grupo: despesa | receita | fora (fora dos totais de entradas e saídas)
+export const CATEGORIAS_PADRAO: [string, "despesa" | "receita" | "fora"][] = [
+  ["mercado", "despesa"], ["alimentação", "despesa"], ["transporte", "despesa"], ["moradia", "despesa"],
+  ["contas da casa", "despesa"], ["saúde", "despesa"], ["educação", "despesa"], ["lazer", "despesa"],
+  ["compras", "despesa"], ["assinaturas", "despesa"], ["cuidados pessoais", "despesa"], ["pets", "despesa"],
+  ["presentes e doações", "despesa"], ["taxas e impostos", "despesa"], ["salário", "receita"], ["renda extra", "receita"],
+  ["investimentos", "fora"], ["transferências", "fora"], ["pagamento de fatura", "fora"], ["outros", "despesa"],
+];
+// não podem ser renomeadas nem removidas: o código e o classificador dependem delas
+export const CATEGORIAS_SISTEMA = ["investimentos", "transferências", "pagamento de fatura", "outros"];
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS categorias (
+  nome      TEXT PRIMARY KEY,
+  grupo     TEXT NOT NULL DEFAULT 'despesa' CHECK (grupo IN ('despesa','receita','fora')),
+  sistema   INTEGER NOT NULL DEFAULT 0,
+  ordem     INTEGER NOT NULL DEFAULT 100,
+  criado_em TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- conversa do painel (uma só, do dono)
+CREATE TABLE IF NOT EXISTS conversa (
+  id        INTEGER PRIMARY KEY AUTOINCREMENT,
+  papel     TEXT NOT NULL CHECK (papel IN ('user','assistant')),
+  texto     TEXT NOT NULL,
+  dados     TEXT,                          -- JSON: ações feitas, confirmações pedidas
+  criado_em TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- ações perigosas pedidas pelo chat: só executam quando o usuário aperta o botão
+CREATE TABLE IF NOT EXISTS chat_confirmacoes (
+  token      TEXT PRIMARY KEY,
+  ferramenta TEXT NOT NULL,
+  argumentos TEXT NOT NULL,
+  resumo     TEXT NOT NULL,
+  estado     TEXT NOT NULL DEFAULT 'pendente', -- pendente | feito | cancelado
+  criado_em  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+`);
+{
+  const ins = db.prepare("INSERT OR IGNORE INTO categorias (nome, grupo, sistema, ordem) VALUES (?, ?, ?, ?)");
+  CATEGORIAS_PADRAO.forEach(([nome, grupo], i) => ins.run(nome, grupo, CATEGORIAS_SISTEMA.includes(nome) ? 1 : 0, i));
+  // categoria usada por algum lançamento e que não está na tabela (ex.: criada por versão antiga)
+  db.exec(`INSERT OR IGNORE INTO categorias (nome) SELECT DISTINCT categoria FROM transacoes WHERE categoria <> 'a classificar'`);
 }
 
-export function limparHistorico(numero: string) {
-  db.prepare("DELETE FROM mensagens WHERE numero = ?").run(numero);
-}
-
-// ---------- rotinas idempotentes ----------
-export function marcarRotina(chave: string): boolean {
-  const r = db.prepare("INSERT OR IGNORE INTO rotinas (chave) VALUES (?)").run(chave);
-  return r.changes > 0; // true = primeira vez (deve executar)
+// migração única: regras antigas usavam só as 4 primeiras palavras (ex.: "transferencia enviada pelo pix").
+// Converte cada uma nas chaves completas dos lançamentos que já estavam nessa categoria; a antiga fica
+// e só volta a valer para descrições curtas, em que as duas chaves coincidem.
+if (getParam("regras_v2") !== "1") {
+  const antigas = db.prepare("SELECT chave, categoria FROM regras_categoria").all() as { chave: string; categoria: string }[];
+  const tx = db.prepare("SELECT descricao, categoria FROM transacoes").all() as { descricao: string; categoria: string }[];
+  const ins = db.prepare("INSERT OR IGNORE INTO regras_categoria (chave, categoria) VALUES (?, ?)");
+  for (const r of antigas)
+    for (const t of tx) if (t.categoria === r.categoria && chaveDescricao(t.descricao) === r.chave) ins.run(chaveRegra(t.descricao), r.categoria);
+  setParam("regras_v2", "1");
 }

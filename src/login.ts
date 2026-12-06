@@ -12,6 +12,8 @@ const DIAS = 30;
 
 export const loginLigado = !!(ID && SEGREDO && EMAIL);
 export const hostPublico = PUBLICA?.host;
+/** e-mail que pode entrar (mostrado no perfil do painel) */
+export const emailLogin = EMAIL;
 
 const assinar = (s: string) => createHmac("sha256", `sessao:${SEGREDO}:${EMAIL}`).update(s).digest("base64url");
 const iguais = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));

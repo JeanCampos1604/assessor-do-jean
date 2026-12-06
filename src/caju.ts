@@ -1,5 +1,6 @@
 // Compras do Caju a partir do texto das notificações do app (a Caju não está no Open Finance).
 import { createHash } from "node:crypto";
+import { compraCaju } from "./notificacoes.ts";
 import { appendFile } from "node:fs/promises";
 import { db } from "./db.ts";
 import { categoriaPorRegra, classificarPendentes, PENDENTE } from "./categorizacao.ts";
@@ -17,6 +18,8 @@ export async function receberNotificacaoCaju(titulo: string, texto: string, data
   }
   const dia = /^\d{4}-\d{2}-\d{2}/.exec(data)?.[0] ?? agoraLocal().data;
   const r = await importarCaju(completo, dia);
+  // aviso na hora no iPhone; a falha do aviso não desfaz a compra salva
+  if (r.novas > 0) for (const c of lerNotificacoes(completo)) await compraCaju(c).catch(() => {});
   return { compra: true, nova: r.novas > 0 };
 }
 
@@ -73,6 +76,17 @@ export async function importarCaju(texto: string, data: string) {
     const r = inserir.run(c.valor, c.loja, categoriaPorRegra(c.loja) ?? PENDENTE, data, c.conta, id, c.contaId);
     if (!r.changes) continue;
     novas++;
+    // notificação perdida (app fora do ar, sem internet): o saldo de antes menos esta compra
+    // tinha que dar o saldo de agora; a diferença são compras que não chegaram
+    const antes = db.prepare("SELECT saldo, atualizado FROM contas WHERE id = ?").get(c.contaId) as { saldo: number; atualizado: string } | undefined;
+    if (antes && `${data}T12:00:00-03:00` >= antes.atualizado) {
+      const falta = Math.round((antes.saldo - c.valor - c.saldo) * 100) / 100;
+      if (falta >= 0.01) {
+        const idFalta = "caju-falta:" + createHash("sha256").update(`${c.contaId}|${falta}|${c.saldo}`).digest("hex").slice(0, 24);
+        const cat = /alimenta/i.test(c.conta) ? "alimentação" : /mobilidade/i.test(c.conta) ? "transporte" : PENDENTE;
+        if (inserir.run(falta, "Compras do Caju que não chegaram (confira no app da Caju)", cat, data, c.conta, idFalta, c.contaId).changes) novas++;
+      }
+    }
     saldo.run(c.contaId, c.conta, c.saldo, `${data}T12:00:00-03:00`);
   }
   let aviso: string | undefined;

@@ -1,74 +1,61 @@
-# Meu Assessor (versão própria com Claude)
+# Meu Assessor
 
-Assistente pessoal no WhatsApp para **finanças** (registro por texto, áudio ou foto de comprovante + Open Finance), **Google Agenda** e **lembretes**, com resumo diário e relatório semanal.
+Painel pessoal de finanças, feito para o navegador e para o iPhone (app web instalado na tela de início):
+saldos e faturas via **Open Finance (MeuPluggy)**, carteiras do **Caju**, classificação automática dos lançamentos,
+planejamento mensal e uma **conversa com o assessor**, tudo usando a assinatura do **Claude Code** (sem chave de API).
 
 ```
-WhatsApp ──► Evolution API ──webhook──► assessor (Node 22) ──► Claude API (tool use)
-                                              │
-                    SQLite ◄──────────────────┼──► Google Calendar API
-                                              └──► Pluggy (MeuPluggy / Open Finance)
+navegador / iPhone ──► painel (Node 24, node:http) ──► SQLite (data/assessor.db)
+                              │
+                              ├──► claude -p (assinatura): classificação e conversa, sem ferramentas próprias
+                              └──► Pluggy (MeuPluggy / Open Finance), só leitura
 ```
 
-## Exemplos de uso
-- "gastei 45 no mercado" · "uber 22 ontem" · 🎤 áudio · 📷 foto da nota
-- "quanto gastei com delivery esse mês?" · "orçamento de lazer: 400"
-- "marca dentista sexta 15h e me lembra 1h antes"
-- "o que tenho amanhã?" · "saldo das contas"
-- `/reset` limpa o histórico da conversa
-
-## Categorização e planejamento
-- **Categorização automática:** gastos que você manda são classificados pelo próprio Claude na hora. Transações do banco passam por (1) regras aprendidas e (2) classificação em lote pelo Claude Haiku. Corrigiu uma vez ("isso é mercado, não compras") → vira regra e reclassifica as anteriores.
-- **Despesas fixas:** detectadas automaticamente (mesma descrição, todo mês, valor ±15%) e confirmadas com você.
-- **Plano mensal:** renda − fixas − meta de poupança = disponível para o variável, distribuído por categoria a partir da sua média dos últimos 3 meses (corta proporcionalmente se não couber).
-- **No dia a dia:** "quanto posso gastar?", "posso gastar 300 num tênis?" → limite restante e valor por dia até o fim do mês. Alertas automáticos ao passar de 80% e 100% de uma categoria.
-- Para começar: mande *"monta meu planejamento"* e o assessor conduz as etapas.
-
-## Subindo na VPS (Ubuntu, 2–4 GB RAM)
+## Rodando
 ```bash
-# 1. Docker
-curl -fsSL https://get.docker.com | sh
-
-# 2. Projeto
-git clone <seu-repo> assessor && cd assessor
-cp .env.example .env && nano .env      # preencha pelo menos os obrigatórios
-docker compose up -d --build
-
-# 3. WhatsApp: cria a instância, aponta o webhook e gera o QR
-docker compose exec assessor npm run setup:whatsapp
-# Opção A: scp vps:assessor/data/qrcode.png . e escaneie
-# Opção B: ssh -L 8080:localhost:8080 vps  →  http://localhost:8080/manager
-
-# 4. Logs
-docker compose logs -f assessor
+cp .env.example .env      # preencha Pluggy e, se quiser acesso pelo celular, o login Google
+npm i                     # só TypeScript para o typecheck; não há dependências de runtime
+npm run painel            # http://localhost:3333
+npm run typecheck
 ```
+O comando `claude` (Claude Code) precisa estar instalado e logado na sua assinatura. Em servidor, gere um token com
+`claude setup-token` e coloque em `CLAUDE_CODE_OAUTH_TOKEN`.
 
-**Chip separado x seu número:** com um chip pré-pago dedicado (`SELF_CHAT=false`) você conversa com o bot como um contato. Usando o seu próprio WhatsApp (`SELF_CHAT=true`), fale com ele no chat "Você" (mensagem para si mesmo). A Evolution usa Baileys (WhatsApp Web não oficial): existe risco de banimento do número, menor num uso pessoal e de baixo volume.
+## O que o painel faz
+- **Visão geral:** saldo por conta, cartões e faturas, resumo do mês (entradas, saídas realizadas e previstas), evolução dos gastos, divisão por categoria, orçamento e contas fixas.
+- **Transações:** busca e filtros; toque num lançamento para trocar a categoria. A correção vira regra para os próximos lançamentos **com a mesma descrição** (o destinatário do Pix ou a loja fazem parte da descrição). A revisão guiada classifica os lançamentos sem categoria clara, um por vez.
+- **Categorias:** criar, renomear, mudar o tipo (gasto, entrada ou fora dos totais) e remover escolhendo para onde vão os lançamentos, regras, contas fixas e limite. Transferências, pagamento de fatura e investimentos são do sistema e ficam fora dos totais.
+- **Planejamento:** renda − contas fixas − meta de poupança = disponível para o variável, distribuído em limites por categoria a partir da média dos últimos 3 meses.
+- **Assessor (conversa):** "quanto ainda posso gastar?", "onde mais gastei em novembro?", "gastei 32 no almoço em dinheiro", "isso é mercado, não compras", "aumenta o limite de lazer para 400". Ele consulta, registra gastos, corrige categorias, ajusta orçamento e plano e cuida das contas fixas. **Apagar** um lançamento ou remover uma conta fixa só acontece quando você toca em Confirmar. Ele não movimenta dinheiro.
+- **Perfil** (avatar no topo): conta, tema claro/escuro/automático, sincronizar, atualizar no banco, Caju, categorias e sair.
 
-## Google Agenda
-1. No Google Cloud Console: crie um projeto, ative a **Google Calendar API**, configure a tela de consentimento (tipo Externo, adicione seu e-mail) e **publique o app ("Em produção")** — em modo "Teste" o refresh token expira em 7 dias.
-2. Crie uma credencial OAuth do tipo **App para computador**.
-3. Na sua máquina: `GOOGLE_CLIENT_ID=... GOOGLE_CLIENT_SECRET=... npm run setup:google`, autorize e copie o `GOOGLE_REFRESH_TOKEN` para o `.env` da VPS.
+### Como a conversa funciona
+O servidor chama `claude -p` sem nenhuma ferramenta do CLI (`--tools ""`, sem MCP, skills ou comandos) e com `--json-schema`:
+a cada passo o modelo devolve JSON pedindo ferramentas financeiras (`src/ferramentas.ts`) ou a resposta final.
+O servidor valida os argumentos, executa e devolve o resultado no passo seguinte (até 6 passos). Descrições de lançamentos
+vêm de bancos e lojas: entram no prompt como dados e nunca são exibidas como HTML.
 
 ## Open Finance (MeuPluggy, gratuito para uso pessoal)
 1. Crie conta em meu.pluggy.ai e conecte seus bancos (cada banco autoriza separado).
 2. No Dashboard da Pluggy (mesmo login): Applications → sua aplicação → Demo → Connect Account → **MeuPluggy**.
 3. Copie os ids em *Connected Items* para `PLUGGY_ITEM_IDS` e o Client ID/Secret para o `.env`.
-4. Teste: `docker compose exec assessor npm run sync:bancos 90`
+4. Teste: `npm run sync:bancos 90`
 
 Limites: até 5 conexões, dados atualizados a cada 24 h, autorização vale 1 ano (depois reconecte; o itemId pode mudar).
 
-## Áudio
-Crie uma chave em console.groq.com e coloque em `GROQ_API_KEY` (Whisper large-v3-turbo).
+## Acesso pelo celular
+O painel ouve só em `127.0.0.1`. Para abrir no iPhone, publique a porta com um túnel HTTPS (por exemplo Tailscale Serve),
+ponha o endereço em `PAINEL_URL` e ligue o login Google (`GOOGLE_LOGIN_CLIENT_ID`, `GOOGLE_LOGIN_SECRET`, `PAINEL_EMAIL`):
+só esse e-mail entra. No Safari, Compartilhar → Adicionar à Tela de Início.
 
-## Desenvolvendo com Claude Code
-O `CLAUDE.md` descreve a arquitetura e as convenções. Para rodar local:
+## Docker
 ```bash
-npm i -D typescript @types/node
-node --env-file=.env --experimental-strip-types --watch src/index.ts
-npm run typecheck
+docker compose up -d --build     # painel em http://127.0.0.1:3333 do host
 ```
+O contêiner instala o Claude Code; defina `CLAUDE_CODE_OAUTH_TOKEN` no `.env`. O robô "Atualizar no banco" usa o Edge
+deste computador e não funciona dentro do contêiner.
 
 ## Segurança
-- Só os números em `ALLOWED_NUMBERS` são atendidos; grupos são ignorados.
-- O webhook exige `?token=` e o assessor não expõe porta pública; a Evolution fica em `127.0.0.1:8080`.
+- Sem login configurado, o painel só atende `localhost`; outro nome de host é recusado (proteção contra DNS rebinding).
+- Ações só por `POST` com JSON (um formulário de outro site não consegue disparar).
 - Acesso bancário é somente leitura. Faça backup de `data/assessor.db`.

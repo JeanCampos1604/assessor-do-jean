@@ -1,68 +1,20 @@
 services:
-  assessor:
+  painel:
     build: .
     restart: unless-stopped
     env_file: .env
     environment:
       TZ: America/Sao_Paulo
       DB_PATH: /app/data/assessor.db
-      EVOLUTION_URL: http://evolution-api:8080
+      PAINEL_HOST: 0.0.0.0
+      PAINEL_PORTA: "3333"
     volumes:
       - ./data:/app/data
-    depends_on:
-      - evolution-api
-    # sem porta pública: só a Evolution (rede interna) chama o webhook
-
-  evolution-api:
-    # v2.3.7 não exige ativação de licença. A partir da v2.4.0 é preciso ativar
-    # uma licença (gratuita) pelo /manager antes de a API responder.
-    image: evoapicloud/evolution-api:${EVOLUTION_TAG:-v2.3.7}
-    restart: unless-stopped
+    shm_size: 512m
+    # só na própria máquina. O celular entra pelo Tailscale Serve (HTTPS) apontando para 127.0.0.1:3333.
+    # 9222: navegador do robô, para entrar no meu.pluggy.ai pelo PC com túnel SSH (scripts/entrar-robo.ps1).
     ports:
-      - "127.0.0.1:8080:8080" # acesse o Manager por túnel SSH: ssh -L 8080:localhost:8080 vps
-    environment:
-      SERVER_URL: http://localhost:8080
-      AUTHENTICATION_API_KEY: ${EVOLUTION_API_KEY}
-      DATABASE_ENABLED: "true"
-      DATABASE_PROVIDER: postgresql
-      DATABASE_CONNECTION_URI: postgresql://evolution:${EVOLUTION_DB_PASSWORD}@evolution-postgres:5432/evolution?schema=public
-      DATABASE_CONNECTION_CLIENT_NAME: evolution
-      DATABASE_SAVE_DATA_INSTANCE: "true"
-      DATABASE_SAVE_DATA_NEW_MESSAGE: "false"
-      DATABASE_SAVE_MESSAGE_UPDATE: "false"
-      DATABASE_SAVE_DATA_CONTACTS: "false"
-      DATABASE_SAVE_DATA_CHATS: "false"
-      CACHE_REDIS_ENABLED: "true"
-      CACHE_REDIS_URI: redis://redis:6379/6
-      CACHE_REDIS_PREFIX_KEY: evolution
-      CACHE_LOCAL_ENABLED: "false"
-      CONFIG_SESSION_PHONE_CLIENT: Assessor
-      CONFIG_SESSION_PHONE_NAME: Chrome
-      LOG_LEVEL: ERROR,WARN
-    volumes:
-      - evolution_instances:/evolution/instances
-    depends_on:
-      - evolution-postgres
-      - redis
-
-  evolution-postgres:
-    image: postgres:15
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: evolution
-      POSTGRES_PASSWORD: ${EVOLUTION_DB_PASSWORD}
-      POSTGRES_DB: evolution
-    volumes:
-      - evolution_pg:/var/lib/postgresql/data
-
-  redis:
-    image: redis:7-alpine
-    restart: unless-stopped
-    command: redis-server --appendonly yes
-    volumes:
-      - evolution_redis:/data
-
-volumes:
-  evolution_instances:
-  evolution_pg:
-  evolution_redis:
+      - "127.0.0.1:3333:3333"
+      - "127.0.0.1:9222:9222"
+      # 6080: tela temporária para entrar com o Google (scripts/tela-login.sh + scripts/tela-vps.ps1)
+      - "127.0.0.1:6080:6080"
