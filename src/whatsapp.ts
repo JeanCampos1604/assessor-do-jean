@@ -10,6 +10,7 @@ import { createServer, type IncomingMessage } from "node:http";
 import { db, getParam, setParam } from "./db.ts";
 import { confirmar, conversar, conversarComImagem } from "./chat.ts";
 import { agoraLocal, log } from "./util.ts";
+import { MAX_SEGUNDOS, transcrever, transcricaoLigada } from "./transcricao.ts";
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS whatsapp_recebidas (id TEXT PRIMARY KEY, quando TEXT NOT NULL DEFAULT (datetime('now')));
@@ -156,14 +157,50 @@ function assinaturaOk(bruto: Buffer, cabecalho: string | undefined) {
   return veio.length === esperado.length && timingSafeEqual(veio, esperado);
 }
 
-async function baixarImagem(id: string) {
+async function baixarMidia(id: string, max: number) {
   const info = await graph(id);
-  if (!/^https:\/\/[^/]+\.(fbcdn\.net|facebook\.com|whatsapp\.net)\//.test(String(info.url))) throw new Error("endereço de mídia inesperado");
+  if (Number(info.file_size ?? 0) > max) throw Object.assign(new Error("arquivo grande demais"), { grande: true });
+  // só baixa dos servidores da Meta (o normal é lookaside.fbsbx.com); o token nunca vai para outro lugar
+  const host = (() => {
+    try {
+      return new URL(String(info.url)).hostname;
+    } catch {
+      return "";
+    }
+  })();
+  if (!/(^|\.)(fbsbx\.com|fbcdn\.net|facebook\.com|whatsapp\.net)$/.test(host)) {
+    log("whatsapp: mídia em endereço inesperado:", host);
+    throw new Error("endereço de mídia inesperado");
+  }
   const r = await fetch(info.url, { headers: { Authorization: `Bearer ${cfg.token}` } });
   if (!r.ok) throw new Error(`mídia ${r.status}`);
-  const tipo = String(info.mime_type ?? "image/jpeg").split(";")[0];
-  return `data:${tipo};base64,${Buffer.from(await r.arrayBuffer()).toString("base64")}`;
+  const bytes = Buffer.from(await r.arrayBuffer());
+  if (bytes.length > max) throw Object.assign(new Error("arquivo grande demais"), { grande: true });
+  return { tipo: String(info.mime_type ?? "").split(";")[0], bytes };
 }
+async function baixarImagem(id: string) {
+  const m = await baixarMidia(id, 6_000_000);
+  return `data:${m.tipo || "image/jpeg"};base64,${m.bytes.toString("base64")}`;
+}
+
+/** Áudio: vira texto no servidor e segue como mensagem escrita; a resposta mostra o que foi entendido. */
+async function tratarAudio(id: string) {
+  if (!transcricaoLigada()) return enviarTexto("Ainda não consigo ouvir áudio. Escreva ou mande um print.");
+  // nota de voz do WhatsApp (opus) tem uns 2 KB por segundo: 1,5 MB passa bem dos 3 minutos
+  const { bytes } = await baixarMidia(id, 1_500_000).catch((e) => {
+    if ((e as any).grande) throw new Error(`O áudio é longo demais. Mande até ${MAX_SEGUNDOS / 60} minutos.`);
+    throw e;
+  });
+  const texto = await transcrever(bytes);
+  if (!texto) return enviarTexto("Não entendi o áudio. Pode repetir ou escrever?");
+  const r = await conversar(`🎤 ${texto}`);
+  const ele = r.mensagens.find((m) => m.papel === "assistant");
+  if (ele) ele.texto = `🎤 _"${texto.slice(0, 300)}${texto.length > 300 ? "…" : ""}"_\n\n${ele.texto}`;
+  return responder(r);
+}
+
+// mensagem do Atalho da meia-noite: só mantém a conversa aberta (avisos grátis), sem resposta
+const SILENCIOSA = /^\s*[.·•]\s*$/;
 
 // responde o que o chat devolveu: texto e, se houver, botões de confirmação
 async function responder(r: { mensagens: { papel: string; texto: string; confirmacoes?: { token: string; resumo: string; estado: string }[] }[] }) {
@@ -208,14 +245,16 @@ async function tratar(m: any) {
   setParam("whatsapp_ultima_recebida", new Date().toISOString());
   setParam("whatsapp_wa_id", String(m.from));
   try {
+    if (m.type === "text" && SILENCIOSA.test(String(m.text?.body ?? ""))) return log("whatsapp: conversa mantida aberta (mensagem silenciosa)");
     if (m.type === "text") return await responder(await conversar(String(m.text?.body ?? "")));
+    if (m.type === "audio") return await tratarAudio(String(m.audio?.id));
     if (m.type === "image") return await responder(await conversarComImagem({ imagem: await baixarImagem(String(m.image?.id)), texto: m.image?.caption ?? "" }));
     if (m.type === "interactive" && m.interactive?.type === "button_reply") {
       const [acao, token] = String(m.interactive.button_reply.id).split(/:(.*)/s);
       const r = confirmar({ token, aceitar: acao === "sim" });
       return await enviarTexto(r.mensagem.texto);
     }
-    await enviarTexto("Por enquanto eu entendo texto e print (imagem).");
+    await enviarTexto("Por enquanto eu entendo texto, áudio e print (imagem).");
   } catch (e) {
     log("whatsapp:", (e as Error).message);
     await enviarTexto(mensagemDeErro(e)).catch(() => {});
