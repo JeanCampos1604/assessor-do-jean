@@ -801,7 +801,7 @@ body:not([data-aba=trans]) .mesbox{display:none}
       <button id="mesProx" aria-label="Próximo mês"><svg class="i" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></svg></button>
     </div>
     <button class="btn" id="robo" hidden title="Clica em Atualizar no meu.pluggy.ai (Nubank, Inter e Santander)">Atualizar no banco</button>
-    <button class="btn" id="sync" title="Busca transações e saldos novos nos bancos"><svg class="i" id="syncIco" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 1-15.5 6.2L3 16"/><path d="M3 12a9 9 0 0 1 15.5-6.2L21 8"/><path d="M21 3v5h-5M3 21v-5h5"/></svg><span id="syncTxt">Sincronizar</span></button>
+    <button class="btn" id="sync" title="Traz o que já chegou e pede dados novos ao Nubank e ao Inter"><svg class="i" id="syncIco" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 1-15.5 6.2L3 16"/><path d="M3 12a9 9 0 0 1 15.5-6.2L21 8"/><path d="M21 3v5h-5M3 21v-5h5"/></svg><span id="syncTxt">Atualizar</span></button>
   </header>
 
     <!-- ============ VISÃO GERAL ============ -->
@@ -1567,7 +1567,7 @@ function linhaTx(t){
   const linha=el("div",{class:"tx"+(fora?" fora":"")},
     el("div",{class:"bolha",style:rec?"background:var(--good-soft);color:var(--good)":`background:color-mix(in srgb,${ca} 14%,transparent);color:${ca}`,"aria-hidden":"true",text:(t.descricao.match(/[a-zà-ú0-9]/i)||["•"])[0]}),
     el("div",{style:"min-width:0"},el("div",{class:"desc",title:t.descricao,text:t.descricao}),
-      el("div",{class:"meta"},t.conta&&selo(t.conta,"p"),t.conta&&el("span",{title:t.conta,text:mostrarNome(t.conta)}),t.pendente?el("span",{class:"chip warn"},ico("relogio"),"pendente"):null,fora&&el("span",{text:"· fora dos totais"}))),
+      el("div",{class:"meta"},t.conta&&selo(t.conta,"p"),t.conta&&el("span",{title:t.conta,text:mostrarNome(t.conta)}),t.pendente?el("span",{class:"chip warn"},ico("relogio"),"pendente"):null,t.origem==="notificacao"?el("span",{class:"chip",title:"Lançado pela notificação do Nubank; some quando o mesmo lançamento chegar pelo banco"},"do celular"):null,fora&&el("span",{text:"· fora dos totais"}))),
     el("div",{class:"lado"},el("div",{class:"v"+(rec?" pos":"")},comSinal(t.valor,t.tipo)),bt));
   linha.onclick=e=>{if(!e.target.closest("a"))escolherCategoria(t)};
   return linha;
@@ -1607,8 +1607,16 @@ async function acompanharRobo(e){clearTimeout(ROBO_T);
   else{ROBO_OCULTO=false;cache.clear();await carregar().catch(()=>{})}}
 $("msgX").addEventListener("click",()=>{if($("robo").disabled)ROBO_OCULTO=true});
 $("robo").onclick=()=>tentar(async()=>{ROBO_OCULTO=false;acompanharRobo(await api("/api/robo/atualizar",{}))});
-// se o robô já estava rodando quando o app abriu, volta a mostrar o andamento
-api("/api/robo/estado",{}).then(e=>{if(e.rodando)acompanharRobo(e)}).catch(()=>{});
+// pedido em segundo plano (botão Atualizar): sem painel; avisa só quando chegar coisa nova ou precisar de você
+let FUNDO_T;
+async function roboEmFundo(){clearTimeout(FUNDO_T);let e;
+  try{e=await api("/api/robo/estado",{})}catch{FUNDO_T=setTimeout(roboEmFundo,15000);return}
+  if(e.rodando){FUNDO_T=setTimeout(roboEmFundo,10000);return}
+  const n=Number(/Dados trazidos: (\d+)/.exec(e.aviso||"")?.[1]||0);
+  if(n){cache.clear();await carregar().catch(()=>{});avisar(`Chegaram ${n} ${n===1?"lançamento novo":"lançamentos novos"} dos bancos.`)}
+  else if(/login/i.test(e.aviso||"")||e.erro)avisar(e.erro||e.aviso,true)}
+// se o robô já estava rodando quando o app abriu, acompanha em silêncio
+api("/api/robo/estado",{}).then(e=>{if(e.rodando)roboEmFundo()}).catch(()=>{});
 $("cajuSaldoSalvar").onclick=()=>tentar(async()=>{
   const r=await api("/api/caju/saldo",{carteira:$("cajuCarteira").value,saldo:$("cajuSaldo").value});
   $("cajuSaldo").value="";cache.clear();await carregar();avisar(`${r.conta}: saldo salvo.`)});
@@ -1853,11 +1861,11 @@ function formCartao(c){
 $("mes").onchange=()=>tentar(carregar);
 const passoMes=d=>{const s=$("mes"),i=s.selectedIndex+d;if(i<0||i>=s.options.length)return;s.selectedIndex=i;tentar(carregar)};
 $("mesAnt").onclick=()=>passoMes(1);$("mesProx").onclick=()=>passoMes(-1);
-$("sync").onclick=()=>tentar(async()=>{$("sync").disabled=true;$("syncIco").classList.add("gira");$("syncTxt").textContent="Sincronizando…";
-  avisar("Sincronizando… pode levar alguns minutos.",false,true);
-  try{const r=await api("/api/sincronizar",{});cache.clear();await carregar();
-    avisar(`Sincronizado: ${r.novas} novas, ${r.classificadas} classificadas.`)}
-  finally{$("sync").disabled=false;$("syncIco").classList.remove("gira");$("syncTxt").textContent="Sincronizar"}});
+$("sync").onclick=()=>tentar(async()=>{$("sync").disabled=true;$("syncIco").classList.add("gira");$("syncTxt").textContent="Atualizando…";
+  try{const r=await api("/api/atualizar",{});cache.clear();await carregar();
+    avisar((r.novas?`${r.novas} ${r.novas===1?"lançamento novo":"lançamentos novos"}. `:"Em dia. ")+"Pedi dados novos ao Nubank e ao Inter: se tiver algo, chega sozinho em alguns minutos.");
+    if(r.robo?.rodando)roboEmFundo()}
+  finally{$("sync").disabled=false;$("syncIco").classList.remove("gira");$("syncTxt").textContent="Atualizar"}});
 
 // ---------- revisar: classificar os lançamentos não claros, um por vez ----------
 // Não claros (só com os dados atuais): saída em "outros"/"a classificar", saída em "transferências"
@@ -2248,8 +2256,7 @@ function abrirPerfil(){
       el("div",{style:"min-width:0"},el("b",{text:e||"Este computador"}),el("span",{class:"mut",text:e?"Conta Google com acesso ao painel":"Sem login: o painel só abre neste computador"}))),
     el("p",{class:"folha-sec",text:"Bancos"}),
     el("div",{class:"lista-ac"},
-      item("sync","Sincronizar agora",textoSync(),()=>{fecharFolha();$("sync").click()}),
-      item("banco","Atualizar no banco","O computador pede dados novos ao Nubank, Inter e Santander; quem pedir QR code fica para depois",()=>{fecharFolha();$("robo").click()}),
+      item("sync","Atualizar agora",textoSync()+" · o Santander atualiza sozinho uma vez por dia",()=>{fecharFolha();$("sync").click()}),
       item("carteira","Caju","Saldo das carteiras e compras",()=>{$("cajuData").value=hojeISO();trocarFolha($("caju"))})),
     el("p",{class:"folha-sec",text:"Avisos"}),
     el("div",{class:"lista-ac"},itemPush(item),itemWhats(item),itemAgenda(item)),

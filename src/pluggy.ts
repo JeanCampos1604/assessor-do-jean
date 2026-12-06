@@ -1,10 +1,11 @@
 // Open Finance via Pluggy, usando o conector MeuPluggy (uso pessoal, gratuito, até 5 conexões).
 // Docs: https://docs.pluggy.ai/en/docs/guides/meu-pluggy-personal-use
 import { config, has } from "./config.ts";
-import { db } from "./db.ts";
+import { db, setParam } from "./db.ts";
 import { fetchJson, log, agoraLocal, somaDias } from "./util.ts";
 import { setTimeout as esperar } from "node:timers/promises";
 import { categoriaPorRegra, classificarPendentes, PENDENTE } from "./categorizacao.ts";
+import { encontrarNotificacoes } from "./nubank.ts";
 
 const API = "https://api.pluggy.ai";
 let apiKey: { valor: string; obtido: number } | null = null;
@@ -89,10 +90,15 @@ async function guardarPosicao() {
   const contasNovas: any[][] = [];
   const invNovos: any[][] = [];
   const cartoesNovos: any[][] = [];
+  const bancoDaConta: Record<string, string> = {};
   for (const itemId of config.pluggy.itemIds) {
     const item = await papi<{ lastUpdatedAt?: string }>(`/items/${itemId}`);
     const quando = item.lastUpdatedAt ?? null;
-    for (const c of (await papi<{ results: any[] }>(`/accounts?itemId=${itemId}`)).results)
+    const doItem = (await papi<{ results: any[] }>(`/accounts?itemId=${itemId}`)).results;
+    // o cartão vem com nome de produto ("platinum"): o banco sai dos nomes de todas as contas da conexão
+    const banco = BANCO_DA_CONTA.find(([, re]) => re.test(doItem.map((c) => c.marketingName || c.name).join(" ")))?.[0];
+    if (banco) for (const c of doItem) bancoDaConta[c.id] = banco;
+    for (const c of doItem)
 {
       if (c.type === "CREDIT") {
         const d = c.creditData ?? {};
@@ -105,6 +111,7 @@ async function guardarPosicao() {
     for (const i of (await papi<{ results: any[] }>(`/investments?itemId=${itemId}`)).results)
       if (i.balance > 0) invNovos.push([i.id, i.name, i.balance, quando]);
   }
+  setParam("banco_da_conta", JSON.stringify(bancoDaConta));
   // só troca a foto depois de ler tudo com sucesso
   db.exec("DELETE FROM contas WHERE id NOT LIKE 'caju-%'; DELETE FROM investimentos");
   const c = db.prepare("INSERT OR REPLACE INTO contas VALUES (?, ?, ?, ?, ?, ?, ?)");
@@ -195,7 +202,8 @@ export async function sincronizar(dias = config.pluggy.syncDias): Promise<{ nova
     }
   }
   await guardarPosicao();
-  log(`Pluggy: ${novas} transações novas em ${lista.length} contas`);
+  const enc = encontrarNotificacoes();
+  log(`Pluggy: ${novas} transações novas em ${lista.length} contas${enc ? ` · ${enc} do celular encontradas no banco` : ""}`);
   const classificadas = await classificarPendentes();
   return { novas, classificadas, contas: lista.length };
 }

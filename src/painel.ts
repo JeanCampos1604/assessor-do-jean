@@ -21,6 +21,7 @@ import { agoraLocal, log } from "./util.ts";
 import { emailLogin, exigirLogin, hostPublico, loginLigado } from "./login.ts";
 import * as metas from "./metas.ts";
 import * as agenda from "./agenda.ts";
+import { receberNotificacaoNubank } from "./nubank.ts";
 
 const PORTA = Number(process.env.PAINEL_PORTA || 3333);
 // no Docker o processo precisa ouvir em 0.0.0.0; o compose publica a porta só em 127.0.0.1 do host
@@ -186,23 +187,34 @@ const acoes: Record<string, (p: any) => unknown> = {
   "/api/caju/saldo": ({ carteira, saldo }) => salvarSaldoCaju(String(carteira ?? ""), String(saldo ?? "")),
   "/api/caju": ({ texto, data }) => importarCaju(String(texto ?? ""), String(data ?? "")),
   // o robô pede no computador; o MeuPluggy busca no banco e depois esta conexão traz os dados para cá
-  "/api/robo/atualizar": () =>
-    iniciarRobo(async (bancos) => {
-      try {
-        await acompanharItens(bancos, pedidoEm, marcarBanco);
-        faseRobo("Guardando as transações");
-        const r = (await push.sincronizarEAvisar(90)) as { novas: number };
-        return `Dados trazidos: ${r.novas} ${r.novas === 1 ? "transação nova" : "transações novas"}.`;
-      } catch (e) {
-        return `Não consegui trazer os dados: ${(e as Error).message.replace(/\.$/, "")}.`;
-      }
-    }),
+  "/api/robo/atualizar": () => iniciarRobo(trazerDepoisDoRobo),
   "/api/robo/estado": () => estadoRobo(),
+  // botão único: traz agora o que já chegou e, em segundo plano, pede dados novos ao Nubank e ao Inter
+  "/api/atualizar": async () => {
+    const r = (await push.sincronizarEAvisar(90).catch((e) => {
+      if (/andamento/.test((e as Error).message)) return { novas: 0, classificadas: 0 };
+      throw e;
+    })) as { novas: number; classificadas: number };
+    const robo = estadoRobo().rodando ? estadoRobo() : iniciarRobo(trazerDepoisDoRobo);
+    return { novas: r.novas, robo };
+  },
   "/api/sincronizar": () => push.sincronizarEAvisar(90),
   "/api/push/inscrever": (p) => push.inscrever(p),
   "/api/push/sair": (p) => push.desinscrever(p),
   "/api/push/teste": () => push.enviar({ titulo: "Notificações ligadas", texto: "É assim que os avisos do Assessor vão chegar.", tag: "teste" }),
 };
+
+// depois do clique no meu.pluggy.ai: espera o MeuPluggy repassar (até 8 min) e guarda o que chegou
+async function trazerDepoisDoRobo(bancos: string[]) {
+  try {
+    await acompanharItens(bancos, pedidoEm, marcarBanco);
+    faseRobo("Guardando as transações");
+    const r = (await push.sincronizarEAvisar(90)) as { novas: number };
+    return `Dados trazidos: ${r.novas} ${r.novas === 1 ? "transação nova" : "transações novas"}.`;
+  } catch (e) {
+    return `Não consegui trazer os dados: ${(e as Error).message.replace(/\.$/, "")}.`;
+  }
+}
 
 // chave do Atalho do iPhone; sem CAJU_TOKEN no .env a entrada fica desligada
 function chaveValida(req: IncomingMessage) {
@@ -237,6 +249,18 @@ createServer(async (req, res) => {
       const r = await receberNotificacaoCaju(String(p.titulo ?? ""), String(p.texto ?? ""), String(p.data ?? ""));
       log(`caju: Atalho chegou · ${r.compra ? ("nova" in r && r.nova ? "compra lançada" : "compra repetida") : `não é compra (texto com ${String(p.texto ?? "").length} caracteres)`}`);
       return json(200, r);
+    }
+    // Nubank pela notificação do iPhone: mesma chave do Atalho do Caju
+    if (req.method === "POST" && req.url === "/api/entrada/nubank") {
+      if (!chaveValida(req)) {
+        log("nubank: Atalho chamou com chave inválida ou sem chave");
+        return json(401, { erro: "Chave inválida" });
+      }
+      const p = await corpo(req);
+      const r = await receberNotificacaoNubank(String(p.titulo ?? ""), String(p.texto ?? ""), String(p.data ?? ""));
+      log(`nubank: Atalho chegou · ${r.lancada ? "lançado" : "ja_no_banco" in r ? "já estava no banco" : "repetida" in r ? "repetido" : "não é gasto nem entrada"}`);
+      if (r.lancada) await push.lancadoPeloCelular(r).catch(() => {});
+      return json(200, { lancada: r.lancada });
     }
     // bloqueia acesso por outro nome de host (DNS rebinding)
     if (!HOSTS.has(req.headers.host ?? "")) return json(403, { erro: "Host não permitido" });

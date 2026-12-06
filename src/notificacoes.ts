@@ -145,6 +145,13 @@ export async function compraCaju(c: { valor: number; loja: string; conta: string
   await entregar({ titulo: `${brl(c.valor)} em ${c.loja}`, texto: `${c.conta}: sobram ${brl(c.saldo)}.`, url: "/#trans", tag: "caju" });
 }
 
+/** lançamento do Nubank que chegou pela notificação do iPhone */
+export async function lancadoPeloCelular(l: { tipo: string; valor: number; descricao: string; categoria: string }) {
+  if (!temDestino()) return;
+  if (l.tipo === "receita") return entregar({ titulo: `Entrou ${brl(l.valor)}`, texto: l.descricao, url: "/#trans", tag: "nubank" });
+  await entregar({ titulo: `${brl(l.valor)} em ${l.descricao}`, texto: restanteDe(l.categoria) ?? l.categoria, url: "/#plano", tag: "nubank" });
+}
+
 // ---------- depois de cada sincronização: gastos e entradas novos ----------
 function restanteDe(categoria: string) {
   const s = quantoPossoGastar(categoria) as any;

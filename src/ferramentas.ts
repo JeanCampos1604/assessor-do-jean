@@ -12,6 +12,7 @@ import { simularCompra } from "./simulacao.ts";
 import { aplicarLimites, fechamentoDoMes } from "./fechamento.ts";
 import * as metas from "./metas.ts";
 import * as agenda from "./agenda.ts";
+import { pesquisar } from "./pesquisa.ts";
 
 type Schema = { type: "object"; properties: Record<string, any>; required?: string[] };
 export interface Ferramenta {
@@ -469,6 +470,16 @@ ferramentas.push(
     exec: (i) => agenda.removerEvento(i.id),
   },
 );
+
+// ---------- internet ----------
+ferramentas.push({
+  name: "pesquisar_na_internet",
+  rotulo: "Pesquisou na internet",
+  description:
+    "Pesquisa na internet e devolve um resumo com as fontes. Use para o que muda ou que você não sabe com certeza: preços, cotações, taxas (Selic, CDI, poupança), horários, notícias, regras, comparação de produtos. Demora uns 30 a 60 s. Não mande dados pessoais nem financeiros do usuário na pergunta.",
+  input_schema: () => ({ type: "object", properties: { pergunta: { type: "string", maxLength: 300 } }, required: ["pergunta"] }),
+  exec: (i) => pesquisar(i.pergunta),
+});
 
 // Botão de confirmação dos lançamentos lidos de um print no chat (print.ts). Os itens já foram conferidos lá.
 ferramentas.push({

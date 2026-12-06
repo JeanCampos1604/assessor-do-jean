@@ -19,7 +19,8 @@ const PERFIL = process.env.ROBO_PERFIL || fileURLToPath(new URL(LINUX ? "../data
 const PORTA_LOGIN = process.env.ROBO_PORTA_LOGIN;
 const DIAGNOSTICO = fileURLToPath(new URL("../data/robo-diagnostico.json", import.meta.url));
 // o Santander pede QR code a cada atualização; fica por último para a janela parar nele
-const BANCOS = ["nubank", "inter", "santander"];
+// o Santander pede QR code a cada atualização: fica com a atualização automática diária do MeuPluggy
+const BANCOS = ["nubank", "inter"];
 const NOME: Record<string, string> = { nubank: "Nubank", inter: "Inter", santander: "Santander" };
 const nomes = (l: string[]) => l.map((b) => NOME[b] ?? b).join(", ");
 const INTERVALO_MINIMO = 30 * 60_000;

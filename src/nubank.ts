@@ -1,0 +1,132 @@
+// Gastos e entradas do Nubank pela notificação do app, na hora (o Open Finance pelo MeuPluggy demora).
+// O Atalho do iPhone manda o texto da notificação; quando o mesmo lançamento chega pelo banco,
+// o do banco fica (é o oficial) com a categoria que este já tinha, e o da notificação sai.
+import { createHash } from "node:crypto";
+import { appendFile } from "node:fs/promises";
+import { db, getParam } from "./db.ts";
+import { categoriaPorRegra, classificarPendentes, PENDENTE } from "./categorizacao.ts";
+import { agoraLocal } from "./util.ts";
+
+const NAO_LIDAS = new URL("../data/nubank-nao-lidas.log", import.meta.url);
+export const CONTA_NOTIF = "notif-nubank";
+
+db.exec("CREATE TABLE IF NOT EXISTS push_enviados (chave TEXT PRIMARY KEY, quando TEXT NOT NULL DEFAULT (datetime('now')))");
+db.exec("CREATE TABLE IF NOT EXISTS encontros (external_id TEXT PRIMARY KEY, notificacao TEXT NOT NULL, quando TEXT NOT NULL DEFAULT (datetime('now')))");
+
+export interface LidaNubank { tipo: "despesa" | "receita"; valor: number; descricao: string; cartao: boolean }
+
+const numero = (s: string) => Number(s.replace(/\./g, "").replace(",", "."));
+const limpar = (s: string) => s.replace(/\s+/g, " ").replace(/[.,;!]+$/, "").replace(/\s+(aprovad[ao]|realizad[ao]|efetuad[ao])$/i, "").trim().slice(0, 120);
+
+/**
+ * Lê uma notificação do Nubank. Fica de fora o que não é dinheiro saindo ou entrando agora
+ * (parcelado, fatura, limite, recusada, agendada, caixinha): isso chega pelo banco.
+ */
+export function lerNubank(titulo: string, texto: string): LidaNubank | null {
+  const t = `${titulo}. ${texto}`.replace(/\s+/g, " ").trim();
+  if (/parcel|\b\d{1,2}\s?x\b|estorn|fatura|limite|recusad|negad|n[ãa]o aprovad|cancelad|agendad|lembrete|caixinha|guardou|guardad|rendeu|rendimento|investi|resgat|boleto (gerado|dispon)|vence/i.test(t)) return null;
+  const v = /R\$\s?([\d.]+,\d{2})/.exec(t);
+  if (!v) return null;
+  const valor = numero(v[1]);
+  if (!(valor > 0)) return null;
+  const receita = /recebe|recebid|caiu|depósito|deposito|entrada de/i.test(t);
+  const despesa = /compra|envi|pagamento|pago|paga |transferi|débito|debito|saque|pix/i.test(t);
+  if (!receita && !despesa) return null;
+  const depois = t.slice(v.index + v[0].length);
+  let desc: string | undefined;
+  if (receita) desc = /^\s*(?:de|da|do)\s+(.+?)(?:\s+(?:na|no|em)\s+sua\s+conta|[.!]|$)/i.exec(depois)?.[1];
+  else {
+    desc =
+      /\bem\s+(.+?)(?:\s+para\s+o\s+cart|\s+no\s+(?:cr[ée]dito|d[ée]bito)|\s+foi\s|\s+com\s+o\s+cart|[.!]|$)/i.exec(depois)?.[1] ??
+      /\bpara\s+(?!o\s+cart)(.+?)(?:\s+foi\s|\s+realizad|\s+efetuad|\s+com\s+sucesso|[.!]|$)/i.exec(depois)?.[1];
+  }
+  const pix = /pix/i.test(t) ? "Pix " : "";
+  const descricao = limpar(desc ? `${receita ? (pix ? "Pix de " : "Transferência de ") : pix ? "Pix para " : ""}${desc}` : titulo || "Nubank");
+  const cartao = !receita && /compra/i.test(t) && !/d[ée]bito/i.test(t);
+  return { tipo: receita ? "receita" : "despesa", valor, descricao, cartao };
+}
+
+/** contas do Nubank (ids da Pluggy), gravadas a cada sincronização */
+function contasNubank() {
+  let mapa: Record<string, string> = {};
+  try {
+    mapa = JSON.parse(getParam("banco_da_conta") ?? "{}");
+  } catch {}
+  const ids = Object.entries(mapa).filter(([, b]) => b === "nubank").map(([id]) => id);
+  const contas = ids.length
+    ? (db.prepare(`SELECT id, nome, tipo FROM contas WHERE id IN (${ids.map(() => "?").join(",")})`).all(...ids) as { id: string; nome: string; tipo: string }[])
+    : (db.prepare("SELECT id, nome, tipo FROM contas WHERE nome LIKE '%Nu Pagamentos%' OR lower(nome) = 'nubank'").all() as { id: string; nome: string; tipo: string }[]);
+  return { ids: contas.map((c) => c.id), cartao: contas.find((c) => c.tipo === "CREDIT"), conta: contas.find((c) => c.tipo === "BANK") };
+}
+
+/** o mesmo lançamento já veio (ou veio depois) pelo banco: mesmo tipo e valor, data perto, ainda não usado */
+function doBanco(tipo: string, valor: number, data: string, ids: string[]) {
+  if (!ids.length) return undefined;
+  return db
+    .prepare(
+      `SELECT id, external_id, categoria, descricao, valor, data, conta_id FROM transacoes
+       WHERE origem = 'pluggy' AND conta_id IN (${ids.map(() => "?").join(",")}) AND tipo = ? AND abs(valor - ?) < 0.005
+       AND data BETWEEN date(?, '-2 day') AND date(?, '+4 day')
+       AND external_id NOT IN (SELECT external_id FROM encontros)
+       ORDER BY abs(julianday(data) - julianday(?)) LIMIT 1`,
+    )
+    .get(...ids, tipo, valor, data, data, data) as { id: number; external_id: string; categoria: string; descricao: string; valor: number; data: string; conta_id: string } | undefined;
+}
+
+/** Atalho do iPhone: grava o lançamento na hora. Devolve o que foi lido, para o aviso. */
+export async function receberNotificacaoNubank(titulo: string, texto: string, dataBruta: string) {
+  const l = lerNubank(titulo, texto);
+  if (!l) {
+    await appendFile(NAO_LIDAS, JSON.stringify({ quando: new Date().toISOString(), titulo, texto }) + "\n");
+    return { lancada: false as const };
+  }
+  const data = /^\d{4}-\d{2}-\d{2}/.exec(dataBruta)?.[0] ?? agoraLocal().data;
+  const c = contasNubank();
+  // já chegou pelo banco antes do Atalho: nada a fazer
+  if (doBanco(l.tipo, l.valor, data, c.ids)) return { lancada: false as const, ja_no_banco: true };
+  // a mesma notificação mandada duas vezes não duplica (o Atalho manda a hora junto quando tem)
+  const id = "notif:" + createHash("sha256").update(`${titulo}|${texto}|${dataBruta.slice(0, 16) || data}`).digest("hex").slice(0, 24);
+  const conta = (l.cartao ? c.cartao?.nome : c.conta?.nome) ?? "Nubank";
+  const categoria = categoriaPorRegra(l.descricao) ?? PENDENTE;
+  const r = db
+    .prepare(
+      `INSERT OR IGNORE INTO transacoes (tipo, valor, descricao, categoria, data, conta, origem, external_id, conta_id)
+       VALUES (?, ?, ?, ?, ?, ?, 'notificacao', ?, ?)`,
+    )
+    .run(l.tipo, l.valor, l.descricao, categoria, data, conta, id, CONTA_NOTIF);
+  if (!r.changes) return { lancada: false as const, repetida: true };
+  await classificarPendentes().catch(() => {});
+  const salvo = db.prepare("SELECT categoria FROM transacoes WHERE external_id = ?").get(id) as { categoria: string } | undefined;
+  return { lancada: true as const, ...l, conta, categoria: salvo?.categoria ?? categoria };
+}
+
+/**
+ * Depois de cada sincronização: troca cada lançamento da notificação pelo mesmo que chegou do banco.
+ * O do banco herda a categoria (você pode ter corrigido) e não gera aviso de novo.
+ */
+export function encontrarNotificacoes() {
+  const { ids } = contasNubank();
+  const notifs = db
+    .prepare("SELECT id, tipo, valor, data, categoria, descricao FROM transacoes WHERE origem = 'notificacao' AND conta_id = ? ORDER BY data, id")
+    .all(CONTA_NOTIF) as { id: number; tipo: string; valor: number; data: string; categoria: string; descricao: string }[];
+  let n = 0;
+  for (const x of notifs) {
+    const b = doBanco(x.tipo, x.valor, x.data, ids);
+    if (!b) continue;
+    db.exec("BEGIN");
+    try {
+      if (x.categoria !== PENDENTE) db.prepare("UPDATE transacoes SET categoria = ? WHERE id = ?").run(x.categoria, b.id);
+      db.prepare("INSERT INTO encontros (external_id, notificacao) VALUES (?, ?)").run(b.external_id, x.descricao);
+      // já avisado quando a notificação chegou: o aviso de "gasto novo" da sincronização pula este
+      db.prepare("INSERT OR IGNORE INTO push_enviados (chave) VALUES (?)").run(`tx:${b.conta_id}:${b.descricao}:${b.valor}:${b.data}`);
+      db.prepare("DELETE FROM transacoes WHERE id = ?").run(x.id);
+      db.exec("COMMIT");
+      n++;
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+  }
+  db.prepare("DELETE FROM encontros WHERE quando < datetime('now', '-120 days')").run();
+  return n;
+}

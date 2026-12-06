@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 
 /**
  * Pergunta ao Claude e recebe JSON validado pelo schema. O CLI roda sem nenhuma ferramenta
- * (sem shell, arquivos, web, MCP, skills ou comandos): só lê o texto e responde.
+ * (sem shell, arquivos, MCP, skills ou comandos): só lê o texto e responde. Com `web`, pode só pesquisar na internet.
  */
 export function perguntarJson<T>(opts: {
   sistema: string;
@@ -15,6 +15,8 @@ export function perguntarJson<T>(opts: {
   timeoutMs?: number;
   /** imagem junto com o texto (print): vai no corpo da mensagem, não vira arquivo */
   imagem?: { tipo: string; base64: string };
+  /** só para a pesquisa na internet: libera WebSearch e WebFetch (nada de shell, arquivos ou MCP) */
+  web?: boolean;
 }): Promise<T> {
   const args = [
     "-p",
@@ -23,7 +25,7 @@ export function perguntarJson<T>(opts: {
     "--json-schema", JSON.stringify(opts.schema),
     ...(opts.imagem ? [] : ["--output-format", "json"]),
     // isolado: sem ferramentas, plugins, CLAUDE.md, MCP nem histórico
-    "--tools", "",
+    ...(opts.web ? ["--tools", "WebSearch,WebFetch", "--allowedTools", "WebSearch,WebFetch"] : ["--tools", ""]),
     "--safe-mode",
     "--strict-mcp-config",
     "--no-session-persistence",
