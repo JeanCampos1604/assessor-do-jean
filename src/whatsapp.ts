@@ -202,14 +202,22 @@ async function tratarAudio(id: string) {
 // mensagem do Atalho da meia-noite: só mantém a conversa aberta (avisos grátis), sem resposta
 const SILENCIOSA = /^\s*[.·•]\s*$/;
 
+/** Texto com botão Sim/Não. A mensagem com botões aceita até ~1000 caracteres: texto longo vai antes, separado. */
+export async function enviarComBotao(texto: string, conf: { token: string; resumo: string }) {
+  const junto = `${texto}\n\n${conf.resumo}?`;
+  if (formatar(junto).length <= 1000) return enviarBotoes(junto, conf.token);
+  await enviarTexto(texto);
+  await enviarBotoes(`${conf.resumo}?`, conf.token);
+}
+
 // responde o que o chat devolveu: texto e, se houver, botões de confirmação
 async function responder(r: { mensagens: { papel: string; texto: string; confirmacoes?: { token: string; resumo: string; estado: string }[] }[] }) {
   const ele = r.mensagens.find((m) => m.papel === "assistant");
   if (!ele) return;
   const pend = (ele.confirmacoes ?? []).filter((c) => c.estado === "pendente");
   if (!pend.length) return enviarTexto(ele.texto);
-  // até 2 pedidos de confirmação: o primeiro junto com o texto, os outros em seguida
-  await enviarBotoes(`${ele.texto}\n\n${pend[0].resumo}?`, pend[0].token);
+  // até 3 pedidos de confirmação: o primeiro junto com o texto, os outros em seguida
+  await enviarComBotao(ele.texto, pend[0]);
   for (const c of pend.slice(1, 3)) await enviarBotoes(`${c.resumo}?`, c.token);
 }
 
@@ -251,7 +259,7 @@ async function tratar(m: any) {
     if (m.type === "image") return await responder(await conversarComImagem({ imagem: await baixarImagem(String(m.image?.id)), texto: m.image?.caption ?? "" }));
     if (m.type === "interactive" && m.interactive?.type === "button_reply") {
       const [acao, token] = String(m.interactive.button_reply.id).split(/:(.*)/s);
-      const r = confirmar({ token, aceitar: acao === "sim" });
+      const r = await confirmar({ token, aceitar: acao === "sim" });
       return await enviarTexto(r.mensagem.texto);
     }
     await enviarTexto("Por enquanto eu entendo texto, áudio e print (imagem).");

@@ -19,7 +19,7 @@ export const salarioBase = () => Number(getParam("renda_mensal")) || 0;
 const cajuMensal = () => Number(getParam("caju_mensal")) || 0;
 
 /** aplicações menos resgates no mês */
-function guardadoNoMes(mes: string) {
+export function guardadoNoMes(mes: string) {
   const r = db
     .prepare("SELECT tipo, sum(valor) v FROM transacoes WHERE categoria = 'investimentos' AND data LIKE ? GROUP BY tipo")
     .all(`${mes}-%`) as { tipo: string; v: number }[];

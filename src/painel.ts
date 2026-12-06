@@ -19,6 +19,8 @@ import { atualizarNoBanco, estadoRobo, faseRobo, iniciarRobo, marcarBanco, pedid
 import { acompanharItens } from "./pluggy.ts";
 import { agoraLocal, log } from "./util.ts";
 import { emailLogin, exigirLogin, hostPublico, loginLigado } from "./login.ts";
+import * as metas from "./metas.ts";
+import * as agenda from "./agenda.ts";
 
 const PORTA = Number(process.env.PAINEL_PORTA || 3333);
 // no Docker o processo precisa ouvir em 0.0.0.0; o compose publica a porta só em 127.0.0.1 do host
@@ -78,6 +80,8 @@ function dados(mes: string) {
     ).all(agoraLocal().data.slice(0, 7), `${agoraLocal().data.slice(0, 7)}-01`),
     conta: loginLigado ? { email: emailLogin } : null,
     whatsapp: whats.estado(),
+    agenda: agenda.estadoAgenda(),
+    metas: (() => { try { return metas.estadoMetas(); } catch (e) { console.error("metas:", e); return null; } })(),
     rendaEstimada: Math.round(plano.rendaMedia() * 100) / 100,
     meta: getParam("meta_poupanca") ?? "",
   };
@@ -129,6 +133,7 @@ const acoes: Record<string, (p: any) => unknown> = {
   "/api/chat/confirmar": (p) => confirmar(p),
   "/api/chat/imagem": (p) => conversarComImagem(p),
   "/api/chat/limpar": () => limparConversa(),
+  "/api/agenda/desconectar": () => agenda.desconectarAgenda(),
   "/api/fixa": (p) => plano.salvarFixa(p),
   "/api/fixa/desconto": (p) => plano.salvarDesconto(p),
   "/api/previsto": (p) => caixa.salvarPrevisto(p),
@@ -242,6 +247,7 @@ createServer(async (req, res) => {
     }
     if (await exigirLogin(req, res)) return;
     const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
+    if (await agenda.rotasAgenda(req, res, url)) return;
     if (req.method === "GET" && url.pathname === "/")
       return responder(200, "text/html", await readFile(new URL("../web/painel.html", import.meta.url)));
     if (req.method === "GET" && url.pathname === "/api/dados") {

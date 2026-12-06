@@ -10,6 +10,9 @@ import { avisos } from "./caixa.ts";
 import { sincronizar } from "./pluggy.ts";
 import { agoraLocal, brl, log } from "./util.ts";
 import * as whats from "./whatsapp.ts";
+import { fechamentoDoMes, resumoFechamento, textoFechamento } from "./fechamento.ts";
+import { mensagemDoAssessor } from "./chat.ts";
+import * as agenda from "./agenda.ts";
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS push_inscricoes (endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL, criado_em TEXT NOT NULL DEFAULT (datetime('now')));
@@ -204,6 +207,65 @@ async function avisosDoDia() {
     for (const a of novos) await enviar({ titulo: titulo(a.titulo), texto: a.texto, url: "/#plano", urgente: a.nivel === "urgente" });
 }
 
+// ---------- fechamento do mês (dia 1, a partir das 8h; até o dia 3 se o servidor estava fora) ----------
+async function fechamentoMensal() {
+  const { data, hora } = agoraLocal();
+  const mes = data.slice(0, 7);
+  if (Number(data.slice(8, 10)) > 3 || Number(hora.slice(0, 2)) < 8) return;
+  if (getParam("fechamento_enviado") === mes || !temDestino()) return;
+  const f = fechamentoDoMes();
+  if ("erro" in f) return;
+  setParam("fechamento_enviado", mes);
+  const texto = textoFechamento(f);
+  // fica também no chat do app, com o mesmo botão
+  const conf = mensagemDoAssessor(texto, f.ajustes.length ? { ferramenta: "aplicar_limites_sugeridos", argumentos: { mes: f.mes } } : undefined);
+  const resumo = resumoFechamento(f);
+  let entregue = false;
+  if (whats.whatsLigado()) {
+    try {
+      if (whats.janelaAberta()) {
+        if (conf) await whats.enviarComBotao(texto, conf);
+        else await whats.enviarTexto(texto);
+        entregue = true;
+      } else entregue = await whats.avisarNoWhats(resumo[0].toUpperCase() + resumo.slice(1), true);
+    } catch (e) {
+      log("fechamento:", (e as Error).message);
+    }
+  }
+  if (!entregue && temAparelho())
+    await enviar({ titulo: `Fechamento de ${f.nome}`, texto: resumo.replace(/\. Mande "fechamento".*$/, ". Abra o Assessor para ver tudo."), url: "/", tag: "fechamento" });
+}
+
+// ---------- Google Agenda: lembrete antes do compromisso e a agenda do dia de manhã ----------
+/** WhatsApp se a conversa estiver aberta (grátis); senão a notificação; sem aparelho, o modelo pago dentro do teto. */
+async function lembrar(n: Notificacao) {
+  if (await whats.avisarNoWhats(`*${n.titulo}*\n${n.texto}`, false)) return;
+  if (temAparelho()) return void (await enviar(n));
+  await whats.avisarNoWhats(`${n.titulo}: ${n.texto}`, true);
+}
+
+let agendaRodando = false;
+async function lembretesAgenda() {
+  if (agendaRodando || !agenda.agendaConectada()) return;
+  agendaRodando = true;
+  try {
+    for (const l of await agenda.lembretesVencidos()) await lembrar({ titulo: l.titulo, texto: l.texto, tag: l.chave, urgente: true });
+    // agenda do dia: uma vez, a partir das 7h
+    const { data, hora } = agoraLocal();
+    if (Number(hora.slice(0, 2)) >= 7 && getParam("agenda_manha") !== data) {
+      setParam("agenda_manha", data);
+      const ev = await agenda.agendaDeHoje();
+      if (ev.length) await lembrar({ titulo: "Sua agenda de hoje", texto: ev.map(agenda.linhaEvento).join("\n"), tag: "agenda-dia" });
+    }
+  } catch (e) {
+    agenda.erroAgenda(e);
+    // token caiu (app do Google em teste expira em 7 dias): avisa uma vez por dia
+    if (!agenda.agendaConectada()) await umaVez(`agenda-caiu:${agoraLocal().data}`, { titulo: "Google Agenda desconectou", texto: "Abra o app em Perfil → Google Agenda e conecte de novo para voltar a receber os lembretes.", url: "/#perfil" }).catch(() => {});
+  } finally {
+    agendaRodando = false;
+  }
+}
+
 // ---------- rotina ----------
 let emAndamento: Promise<unknown> | null = null;
 
@@ -231,6 +293,7 @@ async function rodada() {
     await umaVez(`erro-sync:${agoraLocal().data}`, { titulo: "Não consegui buscar os bancos", texto: "Abra o app e toque em Sincronizar ou Atualizar no banco." }).catch(() => {});
   }
   await avisosDoDia().catch((e) => log("push:", e.message));
+  await fechamentoMensal().catch((e) => log("fechamento:", e.message));
   db.prepare("DELETE FROM push_enviados WHERE quando < datetime('now', '-90 days')").run();
 }
 
@@ -247,6 +310,7 @@ export function iniciarRotina() {
         enviar({ titulo: "O app voltou", texto: `Ficou fora desde ${desde}. Compras do Caju desse tempo entram pela diferença do saldo na próxima notificação.`, url: "/", tag: "voltou" }).catch(() => {});
     }, 30_000);
   }
+  setInterval(() => lembretesAgenda().catch(() => {}), 60_000);
   setTimeout(rodada, 2 * 60_000);
   setInterval(rodada, 30 * 60_000);
   log("Rotina: sincroniza e avisa a cada 30 min");

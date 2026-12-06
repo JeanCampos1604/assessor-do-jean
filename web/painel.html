@@ -831,6 +831,7 @@ body:not([data-aba=trans]) .mesbox{display:none}
       <div class="pilha-in">
         <div class="card livre" id="inLivre"><div class="esq" style="height:150px"></div></div>
         <div class="card" id="cardParc" hidden><div class="card-cab"><h2>Parcelas</h2><span class="dir mut" id="parcTot"></span></div><div id="inParc"></div></div>
+        <div class="card" id="cardMetas" hidden><div class="card-cab"><h2>Metas</h2><span class="dir mut" id="metasTot"></span></div><div id="inMetas"></div></div>
         <div class="card" id="cardContas"><div class="card-cab"><h2>Saldo por conta</h2><span class="dir mut" id="contasTotal"></span></div><div id="saldos"></div></div>
         <div class="card" id="cardAcao" hidden><div class="card-cab"><h2>Precisa de você</h2></div><div id="inAcao"></div></div>
         <div class="card" id="cardProx"><div class="card-cab"><h2>Próximos pagamentos</h2><span class="dir mut" id="proxTot"></span></div><div id="inProx"></div></div>
@@ -1002,6 +1003,7 @@ const ICO={
   sobe:["M7 17L17 7","M8 7h9v9"],desce:["M7 7l10 10","M17 8v9H8"],
   saldo:["M12 3v18","M17 7H9.5a3 3 0 0 0 0 6h5a3 3 0 0 1 0 6H6"],
   relogio:["M12 7v5l3 2","M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z"],
+  agenda:["M7 3v3M17 3v3","M4 9h16","M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z","M8 13h3"],
   lapis:["M4 20h4L19 9l-4-4L4 16v4z"],
   alerta:["M12 9v4M12 17h.01","M10.3 3.9L2 18a2 2 0 0 0 1.7 3h16.6a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"],
   vazio:["M4 7h16M4 12h10M4 17h6"],banco:["M3 10h18L12 4 3 10z","M5 10v8M9 10v8M15 10v8M19 10v8M3 20h18"],
@@ -1182,7 +1184,25 @@ function visao(){inicio()}
 let CATS_TODAS=false;
 const DIARIOS=["alimentação","transporte"];// envelopes de gasto de todo dia: mostram o ritmo por dia
 // ordem dos cards do Início: escolhida pela pessoa, salva neste aparelho
-const CARDS_INI=[["inLivre","Livre para gastar"],["cardParc","Parcelas"],["cardContas","Saldo por conta"],["cardAcao","Precisa de você"],["cardProx","Próximos pagamentos"],["cardCats","Categorias (sem plano)"],["cardCart","Cartões"]];
+// metas: o guardado dividido no papel entre reserva, objetivos e investimentos (o dinheiro não se move)
+function metasCard(){const m=D.metas;$("cardMetas").hidden=!m?.metas?.length;if(!m?.metas?.length)return;
+  $("metasTot").textContent=brl(m.total)+" guardado";
+  const linha=x=>el("button",{class:"envc",onclick:()=>explicarMeta(x)},el("div",{class:"l"},el("b",{text:x.nome}),
+      el("span",{text:x.alvo?`${brl(x.saldo)} de ${brl(x.alvo)}`:brl(x.saldo)})),
+    x.alvo?el("div",{class:"trilho"},el("i",{style:`width:${x.pct}%`})):null,
+    x.aplicar_este_mes>0?el("small",{class:"mut",text:`guardar ${brl(x.aplicar_este_mes)} este mês${x.previsao&&x.previsao!=="concluída"?" · chega em "+x.previsao:""}`}):x.previsao==="concluída"?el("small",{class:"mut",text:"concluída ✓"}):null);
+  const falta=m.falta_aplicar>0?el("p",{class:"mut",style:"margin-top:10px"},"Este mês: aplicar ",el("b",{text:brl(m.a_guardar_mes)}),m.aplicado_no_mes>0?` (já foi ${brl(m.aplicado_no_mes)})`:"",". Peça no chat para criar uma meta, como \"carro de 15 mil até dez/2027\"."):
+    el("p",{class:"mut",style:"margin-top:10px",text:m.a_guardar_mes>0?`Aplicado este mês: ${brl(m.aplicado_no_mes)} ✓`:"Este mês não sobra para guardar."});
+  troca($("inMetas"),...m.metas.map(linha),m.nao_cabe_nos_prazos?el("p",{class:"mut",style:"margin-top:8px",text:"⚠️ O que dá para guardar este mês não cobre todos os prazos: os objetivos recebem proporcionalmente."}):null,falta)}
+function explicarMeta(x){const m=D.metas,c=m.reserva.custo_mensal;
+  folha(x.nome,
+    el("p",{},x.alvo?`${brl(x.saldo)} de ${brl(x.alvo)} (${x.pct}%). Faltam ${brl(x.falta)}.`:`${brl(x.saldo)} guardados.`),
+    x.tipo==="reserva"?el("p",{class:"mut",style:"margin-top:8px",text:x.alvo_automatico?`Alvo automático: ${m.reserva.meses} meses do seu custo (${brl(c.total)}/mês = fixas ${brl(c.fixas)} + limites ${brl(c.limites)} + parcelas ${brl(c.parcelas)}). Muda sozinho quando o plano muda.`:"Alvo definido por você. Peça no chat para voltar ao automático (3 meses do custo)."}):null,
+    x.tipo==="investimento"?el("p",{class:"mut",style:"margin-top:8px",text:"Fica com o que sobra depois da reserva e dos objetivos."}):null,
+    x.prazo_nome&&x.tipo!=="investimento"?el("p",{class:"mut",style:"margin-top:8px",text:`Prazo: ${x.prazo_nome}.`+(x.previsao&&x.previsao!=="concluída"?` No ritmo deste mês, chega em ${x.previsao}.`:"")}):null,
+    el("p",{class:"mut",style:"margin-top:8px",text:`Este mês: guardar ${brl(x.aplicar_este_mes)} aqui.`}),
+    el("p",{class:"mut",style:"margin-top:12px",text:"A divisão é só no app: o dinheiro continua nas suas caixinhas. Aplicações do mês são divididas pelo plano; rendimento e resgate se espalham na mesma proporção."}))}
+const CARDS_INI=[["inLivre","Livre para gastar"],["cardParc","Parcelas"],["cardMetas","Metas"],["cardContas","Saldo por conta"],["cardAcao","Precisa de você"],["cardProx","Próximos pagamentos"],["cardCats","Categorias (sem plano)"],["cardCart","Cartões"]];
 function ordemIni(){const padrao=CARDS_INI.map(c=>c[0]);let o=[];try{o=JSON.parse(localStorage.getItem("ordemInicio")||"[]")}catch{}
   o=o.filter(id=>padrao.includes(id));return[...o,...padrao.filter(id=>!o.includes(id))]}
 function aplicarOrdem(){const p=document.querySelector("#visao .pilha-in");for(const id of ordemIni())p.append($(id))}
@@ -1238,6 +1258,7 @@ function inicio(){
     $("parcTot").textContent=brl(pc.total)+" este mês";
     troca($("inParc"),...pc.lista.map(linhaParcela),
       fimTudo?el("p",{class:"mut",style:"margin-top:10px"},"Em ",el("b",{text:nomeMes(fimTudo.mes).toLowerCase()}),`, +${brl(pc.alivio.reduce((t,a)=>t+a.valor,0))} por mês livres.`):null)}
+  metasCard();
   if(topo)troca($("inLivre"),el("button",{class:"livre-bt",onclick:explicarLivre},...topo.filter(x=>x.tagName!=="BUTTON"),el("span",{class:"ver",text:s?"Entender este número ›":"Ver o que foi gasto ›"})),
     ...topo.filter(x=>x.tagName==="BUTTON"));
 
@@ -2195,6 +2216,14 @@ function itemPush(item){
   return b}
 
 // WhatsApp: a conversa com o Assessor é grátis; aviso fora das 24 h é pago e tem teto no mês
+function itemAgenda(item){const g=D?.agenda;if(!g?.ligada)return null;
+  if(!g.conectada)return item("agenda","Google Agenda","Conectar para o Assessor lembrar dos seus compromissos",()=>{location.href="/agenda/conectar"});
+  return item("agenda","Google Agenda",g.conta?"Conectada · "+g.conta:"Conectada",()=>folha("Google Agenda",
+    el("p",{},"Peça no chat ou no WhatsApp: \"me lembra do dentista quinta às 15h\", \"o que tenho amanhã?\", \"anota pagar o IPVA dia 10\"."),
+    el("p",{class:"mut",style:"margin-top:8px",text:"Compromissos com hora: aviso 30 min antes (ou quanto você pedir). Tarefas sem hora e a agenda do dia chegam às 7h. Vai pelo WhatsApp quando a conversa está aberta, senão pela notificação."}),
+    el("p",{class:"mut",style:"margin-top:8px",text:"O Assessor só mexe em eventos da agenda principal: lê, cria e, com sua confirmação, remove."}),
+    el("button",{class:"btn",style:"margin-top:14px",onclick:()=>{location.href="/agenda/conectar"}},"Conectar de novo"),
+    el("button",{class:"btn",style:"margin-top:8px",onclick:()=>tentar(async()=>{await api("/api/agenda/desconectar",{});fecharFolha();avisar("Google Agenda desconectada");await carregar()})},"Desconectar")))}
 function itemWhats(item){const w=D?.whatsapp;if(!w?.ligado)return null;
   const sub=w.gasto>=w.teto?`Chegou no teto de ${brl(w.teto)}: avisos voltam aqui até o mês virar`:`Este mês: ${w.pagas} ${w.pagas===1?"aviso pago":"avisos pagos"} · ${brl(w.gasto)} de ${brl(w.teto)}`;
   return item("balao","WhatsApp",sub,()=>explicar("WhatsApp",[
@@ -2223,7 +2252,7 @@ function abrirPerfil(){
       item("banco","Atualizar no banco","O computador pede dados novos ao Nubank, Inter e Santander; quem pedir QR code fica para depois",()=>{fecharFolha();$("robo").click()}),
       item("carteira","Caju","Saldo das carteiras e compras",()=>{$("cajuData").value=hojeISO();trocarFolha($("caju"))})),
     el("p",{class:"folha-sec",text:"Avisos"}),
-    el("div",{class:"lista-ac"},itemPush(item),itemWhats(item)),
+    el("div",{class:"lista-ac"},itemPush(item),itemWhats(item),itemAgenda(item)),
     el("p",{class:"folha-sec",text:"Organização"}),
     el("div",{class:"lista-ac"},item("alvo","Plano do mês","Renda, quanto guardar, contas fixas e limites",()=>{fecharFolha();setTimeout(()=>irPara("ajustes"),60)}),
       item("carteira","Contas e saldos","Bancos, Caju e investimentos",()=>abrirContas()),
@@ -2234,6 +2263,8 @@ function abrirPerfil(){
 $("abrirPerfil").onclick=abrirPerfil;
 
 irPara(location.hash.slice(1)||"visao",true);mostrarPasso(1);
+{const ag=new URLSearchParams(location.search).get("agenda");if(ag){history.replaceState(null,"",location.pathname+location.hash);
+  setTimeout(()=>avisar(ag==="ok"?"Google Agenda conectada. Peça no chat: \"me lembra de…\"":"Não consegui conectar a Google Agenda. Tente de novo em Perfil.",ag!=="ok"),600)}}
 tentar(async()=>{try{await carregar()}catch(e){troca($("inLivre"),vazio("Não foi possível carregar",e.message,"alerta"));throw e}});
 </script>
 </body>

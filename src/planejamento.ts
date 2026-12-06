@@ -17,6 +17,13 @@ function mesAtual() {
   return { inicio: `${data.slice(0, 7)}-01`, fim: `${data.slice(0, 7)}-${diasNoMes}`, hoje: data, dia: d, diasNoMes };
 }
 
+// mês que já acabou: conta como se fosse o último dia dele
+function mesFechado(mes: string) {
+  const [a, m] = mes.split("-").map(Number);
+  const diasNoMes = new Date(Date.UTC(a, m, 0)).getUTCDate();
+  return { inicio: `${mes}-01`, fim: `${mes}-${diasNoMes}`, hoje: `${mes}-${diasNoMes}`, dia: diasNoMes, diasNoMes };
+}
+
 /** Últimos n meses fechados: [{inicio, fim, mes}] do mais antigo ao mais recente. */
 function mesesFechados(n: number) {
   const { data } = agoraLocal();
@@ -262,8 +269,9 @@ export function gerarPlano(p: { renda?: number; caju?: number; meta_poupanca?: n
 }
 
 /** Situação do mês: quanto ainda posso gastar no total e por categoria, e por dia. */
-export function quantoPossoGastar(categoria?: string) {
-  const { inicio, fim, dia, diasNoMes } = mesAtual();
+/** Limites, gasto e o que resta por categoria. `mesRef` (YYYY-MM) refaz a conta de um mês passado (fechamento). */
+export function quantoPossoGastar(categoria?: string, mesRef?: string) {
+  const { inicio, fim, dia, diasNoMes } = mesRef && mesRef !== mesAtual().inicio.slice(0, 7) ? mesFechado(mesRef) : mesAtual();
   const diasRestantes = diasNoMes - dia + 1;
   const fixas = chavesFixas();
   const orc = db.prepare("SELECT categoria, valor_mensal FROM orcamentos").all() as { categoria: string; valor_mensal: number }[];

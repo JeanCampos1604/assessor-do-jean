@@ -8,6 +8,10 @@ import * as plano from "./planejamento.ts";
 import * as caixa from "./caixa.ts";
 import { agoraLocal, brl } from "./util.ts";
 import { lancarDoPrint, type ItemPrint, type SaldoPrint } from "./print.ts";
+import { simularCompra } from "./simulacao.ts";
+import { aplicarLimites, fechamentoDoMes } from "./fechamento.ts";
+import * as metas from "./metas.ts";
+import * as agenda from "./agenda.ts";
 
 type Schema = { type: "object"; properties: Record<string, any>; required?: string[] };
 export interface Ferramenta {
@@ -21,7 +25,7 @@ export interface Ferramenta {
   /** uso interno do servidor (ex.: lançamentos de um print): não é oferecida ao modelo */
   interna?: boolean;
   /** só executa depois que o usuário aperta o botão de confirmação no painel; devolve o texto do botão */
-  confirmar?: (input: any) => string;
+  confirmar?: (input: any) => string | Promise<string>;
   exec: (input: any) => unknown;
 }
 
@@ -323,6 +327,148 @@ export const ferramentas: Ferramenta[] = [
     exec: (i) => plano.removerFixa(i.id),
   },
 ];
+
+ferramentas.push(
+  {
+    name: "simular_compra",
+    rotulo: "Simulou a compra",
+    description:
+      "\"Posso comprar?\": impacto de uma compra ANTES de fazer. À vista: sai do envelope da categoria (ou do que sobraria para guardar). Parcelada no cartão: a parcela entra em cada mês até a última, e mostra a sobra mês a mês. Não grava nada.",
+    input_schema: () => ({
+      type: "object",
+      properties: {
+        valor: { type: "number", exclusiveMinimum: 0, maximum: 1_000_000, description: "Valor total da compra" },
+        parcelas: { type: "integer", minimum: 1, maximum: 24, description: "1 = à vista" },
+        categoria: categoria(),
+        descricao: { type: "string", maxLength: 120 },
+      },
+      required: ["valor"],
+    }),
+    exec: (i) => simularCompra(i),
+  },
+  {
+    name: "fechamento_do_mes",
+    rotulo: "Fez o fechamento do mês",
+    description:
+      "Fechamento de um mês que já acabou (padrão: o mês passado): quanto entrou, quanto guardou, gasto de cada envelope e sugestão de novos limites pela média dos últimos 3 meses. Para aplicar as sugestões, chame aplicar_limites_sugeridos.",
+    input_schema: () => ({ type: "object", properties: { mes: { type: "string", pattern: "^\\d{4}-\\d{2}$" } } }),
+    exec: (i) => fechamentoDoMes(i.mes),
+  },
+  {
+    name: "aplicar_limites_sugeridos",
+    rotulo: "Pediu para ajustar limites",
+    escreve: true,
+    description: "Aplica os novos limites sugeridos no fechamento do mês. Não aplica na hora: o usuário confirma num botão.",
+    // itens: preenchido pelo servidor no confirmar (o que o botão aplica), não pelo modelo
+    input_schema: () => ({ type: "object", properties: { mes: { type: "string", pattern: "^\\d{4}-\\d{2}$" }, itens: { type: "array" } } }),
+    confirmar: (i) => {
+      const f = fechamentoDoMes(i.mes);
+      if ("erro" in f || !f.ajustes.length) throw new Error("não há ajustes sugeridos");
+      // guarda os valores no pedido: o botão aplica exatamente o que foi mostrado
+      i.itens = f.ajustes.map((a) => ({ categoria: a.categoria, valor: a.sugerido }));
+      return `Ajustar ${f.ajustes.length} ${f.ajustes.length === 1 ? "limite" : "limites"}: ${f.ajustes.map((a) => `${a.categoria} ${brl(a.sugerido)}`).join(", ")}`;
+    },
+    exec: (i) => aplicarLimites((i.itens ?? []) as { categoria: string; valor: number }[]),
+  },
+);
+
+// ---------- metas (divisão do guardado, só no app) ----------
+const mesPrazo = { type: "string", pattern: "^\\d{4}-\\d{2}$", description: "Mês limite AAAA-MM" };
+ferramentas.push(
+  {
+    name: "ver_metas",
+    rotulo: "Consultou as metas",
+    description:
+      "Metas do dinheiro guardado: reserva de emergência (alvo automático = 3 meses de custo: fixas + limites + parcelas), objetivos com valor e prazo (ex.: carro) e investimentos (o resto). O total real das caixinhas é dividido entre elas só no app (o dinheiro não se move). Mostra saldo, quanto falta, quanto aplicar este mês em cada uma e a previsão de chegar lá.",
+    input_schema: () => ({ type: "object", properties: {} }),
+    exec: () => metas.estadoMetas(),
+  },
+  {
+    name: "criar_meta",
+    rotulo: "Criou uma meta",
+    escreve: true,
+    description: "Cria um objetivo (ex.: 'Carro', 15000, prazo 2027-12). Sem prazo, fica 12 meses. A divisão do que guardar no mês passa a incluir a meta.",
+    input_schema: () => ({
+      type: "object",
+      properties: { nome: { type: "string", maxLength: 40 }, alvo: { type: "number", exclusiveMinimum: 0, maximum: 10_000_000 }, prazo: mesPrazo },
+      required: ["nome", "alvo"],
+    }),
+    exec: (i) => metas.criarMeta(i),
+  },
+  {
+    name: "editar_meta",
+    rotulo: "Ajustou uma meta",
+    escreve: true,
+    description: "Muda nome, valor ou prazo de uma meta pelo id (de ver_metas). Na reserva, alvo 0 volta ao automático (3 meses de custo).",
+    input_schema: () => ({
+      type: "object",
+      properties: { id, nome: { type: "string", maxLength: 40 }, alvo: { type: "number", minimum: 0, maximum: 10_000_000 }, prazo: mesPrazo },
+      required: ["id"],
+    }),
+    exec: (i) => metas.editarMeta(i),
+  },
+  {
+    name: "remover_meta",
+    rotulo: "Pediu para remover meta",
+    escreve: true,
+    description: "Tira um objetivo; o que ele tinha guardado passa para investimentos. Não remove na hora: o usuário confirma num botão.",
+    input_schema: () => ({ type: "object", properties: { id }, required: ["id"] }),
+    confirmar: (i) => {
+      const m = metas.metaPorId(i.id);
+      if (!m) throw new Error("meta não encontrada");
+      if (m.tipo !== "objetivo") throw new Error("a reserva e os investimentos não podem ser removidos");
+      return `Remover a meta "${m.nome}" (o guardado dela vai para investimentos)`;
+    },
+    exec: (i) => metas.removerMeta(i.id),
+  },
+);
+
+// ---------- Google Agenda ----------
+const hora = { type: "string", pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$", description: "HH:MM (24 h)" };
+ferramentas.push(
+  {
+    name: "ver_agenda",
+    rotulo: "Consultou a agenda",
+    description:
+      "Compromissos e tarefas da agenda do Google entre duas datas (padrão: hoje). Use para 'o que tenho hoje/amanhã/esta semana' e para achar o id antes de remover. Horários em Brasília.",
+    input_schema: () => ({ type: "object", properties: { de: data, ate: data, busca: { type: "string", maxLength: 80, description: "texto no título" } } }),
+    exec: (i) => agenda.listarEventos(i.de, i.ate ?? i.de, i.busca),
+  },
+  {
+    name: "criar_compromisso",
+    rotulo: "Marcou na agenda",
+    escreve: true,
+    description:
+      "Cria um compromisso (com hora) ou tarefa do dia (sem hora) na agenda do Google. O Assessor lembra antes pelo WhatsApp/notificação (padrão 30 min; tarefa sem hora vai no resumo da manhã). Duração padrão 60 min.",
+    input_schema: () => ({
+      type: "object",
+      properties: {
+        titulo: { type: "string", maxLength: 200 },
+        data,
+        hora,
+        duracao_min: { type: "integer", minimum: 5, maximum: 1440 },
+        local: { type: "string", maxLength: 200 },
+        descricao: { type: "string", maxLength: 1000 },
+        lembrete_min: { type: "integer", minimum: 0, maximum: 1440, description: "minutos antes para lembrar" },
+      },
+      required: ["titulo", "data"],
+    }),
+    exec: (i) => agenda.criarEvento(i),
+  },
+  {
+    name: "remover_compromisso",
+    rotulo: "Pediu para tirar da agenda",
+    escreve: true,
+    description: "Tira um compromisso da agenda do Google pelo id (de ver_agenda). Não remove na hora: o usuário confirma num botão.",
+    input_schema: () => ({ type: "object", properties: { id: { type: "string", maxLength: 1024 } }, required: ["id"] }),
+    confirmar: async (i) => {
+      const e = await agenda.eventoPorId(i.id);
+      const quando = e.dia_todo ? dataBr(e.inicio) : `${dataBr(e.inicio.slice(0, 10))} às ${e.inicio.slice(11, 16)}`;
+      return `Remover da agenda "${e.titulo}" (${quando})`;
+    },
+    exec: (i) => agenda.removerEvento(i.id),
+  },
+);
 
 // Botão de confirmação dos lançamentos lidos de um print no chat (print.ts). Os itens já foram conferidos lá.
 ferramentas.push({
