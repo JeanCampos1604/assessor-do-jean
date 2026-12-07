@@ -23,6 +23,7 @@ import * as metas from "./metas.ts";
 import * as agenda from "./agenda.ts";
 import { receberNotificacaoNubank } from "./nubank.ts";
 import * as vinc from "./vinculos.ts";
+import * as notas from "./anotacoes.ts";
 
 const PORTA = Number(process.env.PAINEL_PORTA || 3333);
 // no Docker o processo precisa ouvir em 0.0.0.0; o compose publica a porta só em 127.0.0.1 do host
@@ -84,6 +85,7 @@ function dados(mes: string) {
     whatsapp: whats.estado(),
     agenda: agenda.estadoAgenda(),
     ligacoes: vinc.ligacoesDoMes(mes),
+    anotacoes: notas.listarAnotacoes({ feitas: true }),
     metas: (() => { try { return metas.estadoMetas(); } catch (e) { console.error("metas:", e); return null; } })(),
     rendaEstimada: Math.round(plano.rendaMedia() * 100) / 100,
     meta: getParam("meta_poupanca") ?? "",
@@ -137,6 +139,9 @@ const acoes: Record<string, (p: any) => unknown> = {
   "/api/chat/imagem": (p) => conversarComImagem(p),
   "/api/chat/limpar": () => limparConversa(),
   "/api/agenda/desconectar": () => agenda.desconectarAgenda(),
+  "/api/anotacao": (p) => notas.anotar(p),
+  "/api/anotacao/editar": (p) => notas.editarAnotacao(p),
+  "/api/anotacao/apagar": ({ id }) => notas.apagarAnotacao(id),
   "/api/reembolso": (p) => vinc.marcarReembolso(p),
   "/api/reembolso/ligar": (p) => vinc.ligarReembolso(p),
   "/api/reembolso/desligar": ({ id }) => vinc.desligarReembolso(id),

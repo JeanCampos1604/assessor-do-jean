@@ -13,6 +13,7 @@ import * as whats from "./whatsapp.ts";
 import { fechamentoDoMes, resumoFechamento, textoFechamento } from "./fechamento.ts";
 import { mensagemDoAssessor } from "./chat.ts";
 import * as agenda from "./agenda.ts";
+import { lembretesDeAnotacao } from "./anotacoes.ts";
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS push_inscricoes (endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL, criado_em TEXT NOT NULL DEFAULT (datetime('now')));
@@ -273,6 +274,11 @@ async function lembretesAgenda() {
   }
 }
 
+/** Anotação com lembrete: avisa uma vez quando chega a hora. */
+async function lembretesAnotacoes() {
+  for (const a of lembretesDeAnotacao()) await lembrar({ titulo: "Sua anotação", texto: a.texto, tag: `nota-${a.id}`, url: "/#anotacoes", urgente: true });
+}
+
 // ---------- rotina ----------
 let emAndamento: Promise<unknown> | null = null;
 
@@ -318,6 +324,7 @@ export function iniciarRotina() {
     }, 30_000);
   }
   setInterval(() => lembretesAgenda().catch(() => {}), 60_000);
+  setInterval(() => lembretesAnotacoes().catch((e) => log("anotações:", (e as Error).message)), 60_000);
   setTimeout(rodada, 2 * 60_000);
   setInterval(rodada, 30 * 60_000);
   log("Rotina: sincroniza e avisa a cada 30 min");

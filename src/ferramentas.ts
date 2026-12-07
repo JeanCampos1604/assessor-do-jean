@@ -14,6 +14,7 @@ import * as metas from "./metas.ts";
 import * as agenda from "./agenda.ts";
 import { pesquisar } from "./pesquisa.ts";
 import * as vinc from "./vinculos.ts";
+import * as notas from "./anotacoes.ts";
 
 type Schema = { type: "object"; properties: Record<string, any>; required?: string[] };
 export interface Ferramenta {
@@ -518,6 +519,55 @@ ferramentas.push(
     description: "Tira o gasto de dentro do previsto (o previsto volta a reservar o valor cheio).",
     input_schema: () => ({ type: "object", properties: { tx: id }, required: ["tx"] }),
     exec: (i) => vinc.desvincularPrevisto(i.tx),
+  },
+);
+
+// ---------- anotações (ideias, listas, coisas para lembrar depois) ----------
+ferramentas.push(
+  {
+    name: "anotar",
+    rotulo: "Anotou",
+    escreve: true,
+    description:
+      "Guarda uma anotação no app: ideia, lista, recado para si mesmo ('anota: ideia de presente para a mãe', 'salva essa ideia...'). Guarde o texto como a pessoa disse, sem resumir. Com data (e hora opcional, padrão 09:00), o Assessor lembra pelo WhatsApp/notificação nesse momento.",
+    input_schema: () => ({
+      type: "object",
+      properties: { texto: { type: "string", maxLength: 2000 }, data, hora },
+      required: ["texto"],
+    }),
+    exec: (i) => notas.anotar(i),
+  },
+  {
+    name: "ver_anotacoes",
+    rotulo: "Viu as anotações",
+    description: "Lista as anotações (as mais novas primeiro), com id, quando foram criadas e o lembrete. busca filtra pelo texto; feitas=true inclui as já concluídas.",
+    input_schema: () => ({ type: "object", properties: { busca: { type: "string", maxLength: 80 }, feitas: { type: "boolean" } } }),
+    exec: (i) => notas.listarAnotacoes(i),
+  },
+  {
+    name: "editar_anotacao",
+    rotulo: "Mexeu numa anotação",
+    escreve: true,
+    description: "Muda o texto, põe/troca o lembrete (data e hora), tira o lembrete (sem_lembrete=true) ou marca como feita (feita=true; false reabre). Ache o id com ver_anotacoes.",
+    input_schema: () => ({
+      type: "object",
+      properties: { id, texto: { type: "string", maxLength: 2000 }, data, hora, sem_lembrete: { type: "boolean" }, feita: { type: "boolean" } },
+      required: ["id"],
+    }),
+    exec: (i) => notas.editarAnotacao(i),
+  },
+  {
+    name: "apagar_anotacao",
+    rotulo: "Pediu para apagar anotação",
+    escreve: true,
+    description: "Apaga uma anotação de vez pelo id. Não apaga na hora: o usuário confirma num botão. Para só tirar da lista, prefira editar_anotacao com feita=true.",
+    input_schema: () => ({ type: "object", properties: { id }, required: ["id"] }),
+    confirmar: (i) => {
+      const a = notas.anotacaoPorId(i.id);
+      if (!a) throw new Error("anotação não encontrada");
+      return `Apagar a anotação "${a.texto.length > 60 ? a.texto.slice(0, 57) + "..." : a.texto}"`;
+    },
+    exec: (i) => notas.apagarAnotacao(i.id),
   },
 );
 

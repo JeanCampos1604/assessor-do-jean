@@ -678,6 +678,13 @@ html.chat-travado,html.chat-travado body{overflow:hidden}
 .lista-ac>:first-child{border-top:0}
 .lista-ac .ic{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;background:var(--surface);color:var(--ac);flex:none}
 .lista-ac small{display:block;font-weight:500;color:var(--mut);font-size:12px}
+.notas{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+.anot{background:var(--surface-3);border-radius:14px;padding:12px 14px}
+.anot p{white-space:pre-wrap;word-break:break-word;margin:0}
+.anot.feita p{text-decoration:line-through;color:var(--mut)}
+.anot .rod{display:flex;align-items:center;gap:6px;margin-top:8px;font-size:12px;color:var(--mut)}
+.anot .rod span{flex:1}
+.anot .rod button{padding:6px 10px;border-radius:9px;background:var(--surface);color:var(--tx);font-weight:600;font-size:12px}
 .lista-ac span.t{flex:1;min-width:0}
 .lista-ac .sair{color:var(--bad)}.lista-ac .sair .ic{color:var(--bad)}
 @media (hover:hover){.lista-ac button:hover,.lista-ac a:hover{background:var(--surface-2)}}
@@ -1007,7 +1014,7 @@ const ICO={
   lapis:["M4 20h4L19 9l-4-4L4 16v4z"],
   alerta:["M12 9v4M12 17h.01","M10.3 3.9L2 18a2 2 0 0 0 1.7 3h16.6a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"],
   vazio:["M4 7h16M4 12h10M4 17h6"],banco:["M3 10h18L12 4 3 10z","M5 10v8M9 10v8M15 10v8M19 10v8M3 20h18"],
-  ok:["M5 12l5 5L20 7"],balao:["M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"],sync:["M21 12a9 9 0 0 1-15.5 6.2L3 16","M3 12a9 9 0 0 1 15.5-6.2L21 8","M21 3v5h-5M3 21v-5h5"],etiqueta:["M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z","M7.5 7.5h.01"],sair:["M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4","M10 17l-5-5 5-5","M5 12h11"],cadeado:["M6 11h12v9H6z","M8.5 11V8a3.5 3.5 0 0 1 7 0v3"],mais:["M12 5v14M5 12h14"],lixo:["M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"],alvo:["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z","M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"]
+  ok:["M5 12l5 5L20 7"],balao:["M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"],sync:["M21 12a9 9 0 0 1-15.5 6.2L3 16","M3 12a9 9 0 0 1 15.5-6.2L21 8","M21 3v5h-5M3 21v-5h5"],etiqueta:["M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z","M7.5 7.5h.01"],sair:["M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4","M10 17l-5-5 5-5","M5 12h11"],cadeado:["M6 11h12v9H6z","M8.5 11V8a3.5 3.5 0 0 1 7 0v3"],mais:["M12 5v14M5 12h14"],lixo:["M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"],alvo:["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z","M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"],nota:["M6 3h9l4 4v14H6z","M14 3v5h5","M9 13h6M9 17h4"]
 };
 const ico=n=>sv("svg",{class:"i",viewBox:"0 0 24 24","aria-hidden":"true"},...ICO[n].map(d=>sv("path",{d})));
 const vazio=(t,p,i="vazio",acao)=>el("div",{class:"vazio"},el("div",{class:"vz-ico"},ico(i)),el("b",{text:t}),p&&el("p",{text:p}),acao);
@@ -2285,6 +2292,21 @@ function itemWhats(item){const w=D?.whatsapp;if(!w?.ligado)return null;
     {rot:"Ainda cabe",v:Math.max(w.teto-w.gasto,0),cor:w.gasto>=w.teto?"bad":"good"},
     `Conversar com o Assessor no WhatsApp é grátis. Os avisos também, se você falou com ele nas últimas 24 h${w.janela?" (agora a conversa está aberta)":""}. Fora disso, cada aviso custa uns centavos: sai um resumo por dia, de manhã, e depois dele só o urgente. O valor é uma estimativa; a cobrança de verdade fica no painel da Meta.`))}
 
+// ---------- anotações (o chat e o WhatsApp anotam; aqui dá para ver, concluir e apagar) ----------
+function quandoNota(a){const d=a.criada.slice(0,10)===hojeISO()?"hoje "+a.criada.slice(11,16):ddmm(a.criada.slice(0,10));
+  return a.lembrar_em?`${d} · lembrar ${ddmm(a.lembrar_em.slice(0,10))} ${a.lembrar_em.slice(11)}${a.lembrada?" (lembrado)":""}`:d}
+function abrirAnotacoes(){
+  const lista=el("div",{class:"notas"}),txt=el("textarea",{rows:2,placeholder:"Escreva uma ideia…",style:"width:100%;resize:vertical"});
+  const desenhar=()=>{const l=D?.anotacoes||[];
+    troca(lista,...(l.length?l.map(a=>el("div",{class:"anot"+(a.feita?" feita":"")},el("p",{text:a.texto}),
+      el("div",{class:"rod"},el("span",{text:quandoNota(a)}),
+        el("button",{type:"button",onclick:()=>tentar(async()=>{await api("/api/anotacao/editar",{id:a.id,feita:!a.feita});await carregar();desenhar()})},a.feita?"Reabrir":"Feita"),
+        el("button",{type:"button","aria-label":"Apagar",onclick:()=>tentar(async()=>{if(!confirm("Apagar esta anotação?"))return;await api("/api/anotacao/apagar",{id:a.id});await carregar();desenhar()})},ico("lixo"))))):
+      [el("p",{class:"mut",text:"Nada anotado ainda. No WhatsApp: \"anota: ideia de…\" ou \"me lembra dessa ideia sábado\"."})]))};
+  const salvar=()=>tentar(async()=>{const t=txt.value.trim();if(!t)return;await api("/api/anotacao",{texto:t});txt.value="";await carregar();desenhar()});
+  folha("Anotações",el("div",{},txt,el("button",{class:"btn",style:"margin-top:8px",onclick:salvar},"Anotar")),lista);
+  desenhar()}
+
 // ---------- perfil ----------
 const ICO_TEMA={light:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
   auto:'<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',dark:'<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>'};
@@ -2306,7 +2328,8 @@ function abrirPerfil(){
     el("p",{class:"folha-sec",text:"Avisos"}),
     el("div",{class:"lista-ac"},itemPush(item),itemWhats(item),itemAgenda(item)),
     el("p",{class:"folha-sec",text:"Organização"}),
-    el("div",{class:"lista-ac"},item("alvo","Plano do mês","Renda, quanto guardar, contas fixas e limites",()=>{fecharFolha();setTimeout(()=>irPara("ajustes"),60)}),
+    el("div",{class:"lista-ac"},item("nota","Anotações",(()=>{const n=(D?.anotacoes||[]).filter(a=>!a.feita).length;return n?`${n} ${n===1?"aberta":"abertas"}`:"Ideias e lembretes do chat"})(),()=>{fecharFolha();setTimeout(abrirAnotacoes,60)}),
+      item("alvo","Plano do mês","Renda, quanto guardar, contas fixas e limites",()=>{fecharFolha();setTimeout(()=>irPara("ajustes"),60)}),
       item("carteira","Contas e saldos","Bancos, Caju e investimentos",()=>abrirContas()),
       item("etiqueta","Categorias",(D?.categorias.length||0)+" categorias",()=>gerirCategorias(true))),
     e&&el("div",{class:"lista-ac",style:"margin-top:16px"},el("a",{href:"/sair",class:"sair"},el("span",{class:"ic"},ico("sair")),el("span",{class:"t",text:"Sair"}))),
@@ -2317,7 +2340,9 @@ $("abrirPerfil").onclick=abrirPerfil;
 irPara(location.hash.slice(1)||"visao",true);mostrarPasso(1);
 {const ag=new URLSearchParams(location.search).get("agenda");if(ag){history.replaceState(null,"",location.pathname+location.hash);
   setTimeout(()=>avisar(ag==="ok"?"Google Agenda conectada. Peça no chat: \"me lembra de…\"":"Não consegui conectar a Google Agenda. Tente de novo em Perfil.",ag!=="ok"),600)}}
-tentar(async()=>{try{await carregar()}catch(e){troca($("inLivre"),vazio("Não foi possível carregar",e.message,"alerta"));throw e}});
+tentar(async()=>{try{await carregar()}catch(e){troca($("inLivre"),vazio("Não foi possível carregar",e.message,"alerta"));throw e}
+  // notificação de anotação abre direto a lista
+  if(location.hash==="#anotacoes"){history.replaceState(null,"",location.pathname+"#visao");abrirAnotacoes()}});
 </script>
 </body>
 </html>

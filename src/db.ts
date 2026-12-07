@@ -134,6 +134,8 @@ CREATE TABLE IF NOT EXISTS pagos (ref TEXT NOT NULL, mes TEXT NOT NULL, PRIMARY 
 }
 // pedaço de um previsto já pago antes ou fora do dia (ingresso pago agora de um passeio previsto para o dia 12)
 db.exec("CREATE TABLE IF NOT EXISTS previsto_partes (tx_id INTEGER PRIMARY KEY, previsto_id INTEGER NOT NULL, mes TEXT NOT NULL, valor REAL NOT NULL)");
+// anotações rápidas (ideias, listas) mandadas pelo chat ou WhatsApp; lembrar_em = 'YYYY-MM-DD HH:MM' em Brasília
+db.exec("CREATE TABLE IF NOT EXISTS anotacoes (id INTEGER PRIMARY KEY AUTOINCREMENT, texto TEXT NOT NULL, criada TEXT NOT NULL DEFAULT (datetime('now')), lembrar_em TEXT, lembrada INTEGER NOT NULL DEFAULT 0, feita INTEGER NOT NULL DEFAULT 0)");
 db.exec("CREATE TABLE IF NOT EXISTS boletos (ref TEXT NOT NULL, mes TEXT NOT NULL, codigo TEXT NOT NULL, PRIMARY KEY (ref, mes))");
 
 export function getParam(nome: string): string | undefined {
