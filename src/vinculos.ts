@@ -81,6 +81,20 @@ export function encontrarReembolsos() {
   return n;
 }
 
+/**
+ * Um lançamento foi trocado por outro (notificação ou print que chegou do banco, pendente que virou efetivado):
+ * leva junto o que estava ligado a ele (parte de previsto e reembolso), para nada ficar apontando para um id apagado.
+ */
+export function moverLigacoes(de: number, para: number) {
+  if (de === para) return;
+  db.prepare("UPDATE OR IGNORE previsto_partes SET tx_id = ? WHERE tx_id = ?").run(para, de);
+  db.prepare("DELETE FROM previsto_partes WHERE tx_id = ?").run(de);
+  db.prepare("UPDATE transacoes SET reembolso_de = ? WHERE reembolso_de = ?").run(para, de);
+  const o = db.prepare("SELECT reembolso, reembolso_de FROM transacoes WHERE id = ?").get(de) as { reembolso: number | null; reembolso_de: number | null } | undefined;
+  if (o?.reembolso) db.prepare("UPDATE transacoes SET reembolso = ? WHERE id = ? AND reembolso IS NULL").run(o.reembolso, para);
+  if (o?.reembolso_de) db.prepare("UPDATE transacoes SET reembolso_de = ? WHERE id = ? AND reembolso_de IS NULL").run(o.reembolso_de, para);
+}
+
 // ---------- parte de um previsto ----------
 /** Previstos de gasto onde este lançamento pode entrar: do mês anterior ao do gasto até 4 meses depois, com algo faltando. */
 export function previstosParaVincular(id: unknown) {

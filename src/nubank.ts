@@ -6,6 +6,7 @@ import { appendFile } from "node:fs/promises";
 import { db, getParam } from "./db.ts";
 import { categoriaPorRegra, classificarPendentes, PENDENTE } from "./categorizacao.ts";
 import { agoraLocal } from "./util.ts";
+import { moverLigacoes } from "./vinculos.ts";
 
 const NAO_LIDAS = new URL("../data/nubank-nao-lidas.log", import.meta.url);
 export const CONTA_NOTIF = "notif-nubank";
@@ -106,12 +107,17 @@ export async function receberNotificacaoNubank(titulo: string, texto: string, da
  */
 export function encontrarNotificacoes() {
   const { ids } = contasNubank();
+  // notificação do Nubank, e lançamento de print feito numa conta do banco (comprovante de Pix): o do banco substitui
   const notifs = db
-    .prepare("SELECT id, tipo, valor, data, categoria, descricao FROM transacoes WHERE origem = 'notificacao' AND conta_id = ? ORDER BY data, id")
-    .all(CONTA_NOTIF) as { id: number; tipo: string; valor: number; data: string; categoria: string; descricao: string }[];
+    .prepare(
+      `SELECT id, tipo, valor, data, categoria, descricao, conta_id FROM transacoes
+       WHERE (origem = 'notificacao' AND conta_id = ?) OR (origem = 'print' AND conta_id IS NOT NULL AND conta_id NOT LIKE 'caju-%')
+       ORDER BY data, id`,
+    )
+    .all(CONTA_NOTIF) as { id: number; tipo: string; valor: number; data: string; categoria: string; descricao: string; conta_id: string }[];
   let n = 0;
   for (const x of notifs) {
-    const b = doBanco(x.tipo, x.valor, x.data, ids);
+    const b = doBanco(x.tipo, x.valor, x.data, x.conta_id === CONTA_NOTIF ? ids : [x.conta_id]);
     if (!b) continue;
     db.exec("BEGIN");
     try {
@@ -119,6 +125,7 @@ export function encontrarNotificacoes() {
       db.prepare("INSERT INTO encontros (external_id, notificacao) VALUES (?, ?)").run(b.external_id, x.descricao);
       // já avisado quando a notificação chegou: o aviso de "gasto novo" da sincronização pula este
       db.prepare("INSERT OR IGNORE INTO push_enviados (chave) VALUES (?)").run(`tx:${b.conta_id}:${b.descricao}:${b.valor}:${b.data}`);
+      moverLigacoes(x.id, b.id);
       db.prepare("DELETE FROM transacoes WHERE id = ?").run(x.id);
       db.exec("COMMIT");
       n++;

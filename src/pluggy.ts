@@ -6,7 +6,7 @@ import { fetchJson, log, agoraLocal, somaDias } from "./util.ts";
 import { setTimeout as esperar } from "node:timers/promises";
 import { categoriaPorRegra, classificarPendentes, PENDENTE } from "./categorizacao.ts";
 import { encontrarNotificacoes } from "./nubank.ts";
-import { encontrarReembolsos } from "./vinculos.ts";
+import { encontrarReembolsos, moverLigacoes } from "./vinculos.ts";
 
 const API = "https://api.pluggy.ai";
 let apiKey: { valor: string; obtido: number } | null = null;
@@ -149,6 +149,7 @@ export async function sincronizar(dias = config.pluggy.syncDias): Promise<{ nova
       conta_id = excluded.conta_id, fatura = excluded.fatura, pendente = excluded.pendente
   `);
   const existe = db.prepare("SELECT 1 FROM transacoes WHERE external_id = ?");
+  const idPorExterno = db.prepare("SELECT id FROM transacoes WHERE external_id = ?");
 
   let novas = 0;
   for (const c of lista) {
@@ -166,8 +167,9 @@ export async function sincronizar(dias = config.pluggy.syncDias): Promise<{ nova
     const vistos = new Set(recebidas.map((t) => t.id));
     // pendente que virou efetivado pode mudar de id: remove o que a Pluggy não devolve mais
     const antigas = db
-      .prepare("SELECT id, external_id, categoria, descricao, valor FROM transacoes WHERE conta_id = ? AND (pendente = 1 OR data >= ?)")
-      .all(c.id, dateFrom) as { id: number; external_id: string; categoria: string; descricao: string; valor: number }[];
+      // só o que veio da Pluggy: lançamento do print ou à mão na mesma conta não é dela (some só quando o do banco chegar)
+      .prepare("SELECT id, external_id, categoria, descricao, valor, reembolso, reembolso_de FROM transacoes WHERE conta_id = ? AND origem = 'pluggy' AND (pendente = 1 OR data >= ?)")
+      .all(c.id, dateFrom) as { id: number; external_id: string; categoria: string; descricao: string; valor: number; reembolso: number | null; reembolso_de: number | null }[];
     const sumidas = antigas.filter((t) => !vistos.has(t.external_id));
     const apagar = db.prepare("DELETE FROM transacoes WHERE id = ?");
     for (const t of sumidas) apagar.run(t.id);
@@ -200,6 +202,8 @@ export async function sincronizar(dias = config.pluggy.syncDias): Promise<{ nova
         t.status === "PENDING" ? 1 : 0,
       );
       if (nova) novas++;
+      // o pendente apagado acima tinha ligações (previsto, reembolso): passam para o efetivado
+      if (anterior) moverLigacoes(anterior.id, (idPorExterno.get(t.id) as { id: number }).id);
     }
   }
   await guardarPosicao();
