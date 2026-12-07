@@ -22,6 +22,7 @@ import { emailLogin, exigirLogin, hostPublico, loginLigado } from "./login.ts";
 import * as metas from "./metas.ts";
 import * as agenda from "./agenda.ts";
 import { receberNotificacaoNubank } from "./nubank.ts";
+import * as vinc from "./vinculos.ts";
 
 const PORTA = Number(process.env.PAINEL_PORTA || 3333);
 // no Docker o processo precisa ouvir em 0.0.0.0; o compose publica a porta só em 127.0.0.1 do host
@@ -32,7 +33,7 @@ if (loginLigado && hostPublico) HOSTS.add(hostPublico);
 
 function dados(mes: string) {
   const transacoes = db
-    .prepare("SELECT id, tipo, valor, descricao, categoria, data, conta, pendente, fatura, origem FROM transacoes WHERE data LIKE ? ORDER BY data DESC, id DESC")
+    .prepare("SELECT id, tipo, valor, descricao, categoria, data, conta, pendente, fatura, origem, reembolso, reembolso_de FROM transacoes WHERE data LIKE ? ORDER BY data DESC, id DESC")
     .all(`${mes}-%`);
   const meses = (db.prepare("SELECT DISTINCT substr(data,1,7) m FROM transacoes ORDER BY m DESC").all() as { m: string }[]).map((r) => r.m).filter((m) => m <= agoraLocal().data.slice(0, 7));
   const orcamentos = db.prepare("SELECT categoria, valor_mensal FROM orcamentos").all();
@@ -82,6 +83,7 @@ function dados(mes: string) {
     conta: loginLigado ? { email: emailLogin } : null,
     whatsapp: whats.estado(),
     agenda: agenda.estadoAgenda(),
+    ligacoes: vinc.ligacoesDoMes(mes),
     metas: (() => { try { return metas.estadoMetas(); } catch (e) { console.error("metas:", e); return null; } })(),
     rendaEstimada: Math.round(plano.rendaMedia() * 100) / 100,
     meta: getParam("meta_poupanca") ?? "",
@@ -135,6 +137,13 @@ const acoes: Record<string, (p: any) => unknown> = {
   "/api/chat/imagem": (p) => conversarComImagem(p),
   "/api/chat/limpar": () => limparConversa(),
   "/api/agenda/desconectar": () => agenda.desconectarAgenda(),
+  "/api/reembolso": (p) => vinc.marcarReembolso(p),
+  "/api/reembolso/ligar": (p) => vinc.ligarReembolso(p),
+  "/api/reembolso/desligar": ({ id }) => vinc.desligarReembolso(id),
+  "/api/reembolso/candidatos": ({ id }) => vinc.candidatosReembolso(Number(id)),
+  "/api/previsto/opcoes": ({ id }) => vinc.previstosParaVincular(id),
+  "/api/previsto/vincular": (p) => vinc.vincularPrevisto(p),
+  "/api/previsto/desvincular": ({ id }) => vinc.desvincularPrevisto(id),
   "/api/fixa": (p) => plano.salvarFixa(p),
   "/api/fixa/desconto": (p) => plano.salvarDesconto(p),
   "/api/previsto": (p) => caixa.salvarPrevisto(p),

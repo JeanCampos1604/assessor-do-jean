@@ -13,6 +13,7 @@ import { aplicarLimites, fechamentoDoMes } from "./fechamento.ts";
 import * as metas from "./metas.ts";
 import * as agenda from "./agenda.ts";
 import { pesquisar } from "./pesquisa.ts";
+import * as vinc from "./vinculos.ts";
 
 type Schema = { type: "object"; properties: Record<string, any>; required?: string[] };
 export interface Ferramenta {
@@ -468,6 +469,55 @@ ferramentas.push(
       return `Remover da agenda "${e.titulo}" (${quando})`;
     },
     exec: (i) => agenda.removerEvento(i.id),
+  },
+);
+
+// ---------- reembolso e gasto dentro de um previsto ----------
+ferramentas.push(
+  {
+    name: "marcar_reembolso",
+    rotulo: "Marcou reembolso",
+    escreve: true,
+    description:
+      "Marca que um gasto (id de listar_transacoes) vai ser reembolsado: paguei por alguém, a empresa devolve, racharam a conta. Só a parte que fica com o usuário conta no mês e no gasto por dia. valor = quanto volta (sem valor: tudo; 0 desmarca). Quando a entrada do reembolso chegar com o mesmo valor, ela é ligada sozinha e não conta como renda.",
+    input_schema: () => ({ type: "object", properties: { id, valor: { type: "number", minimum: 0, maximum: 1_000_000 } }, required: ["id"] }),
+    exec: (i) => vinc.marcarReembolso(i),
+  },
+  {
+    name: "ligar_reembolso",
+    rotulo: "Ligou o reembolso",
+    escreve: true,
+    description: "Liga a entrada que devolveu o dinheiro (receita) ao gasto que foi reembolsado (despesa), quando o valor não bateu sozinho. A entrada deixa de contar como renda.",
+    input_schema: () => ({ type: "object", properties: { receita: id, despesa: id }, required: ["receita", "despesa"] }),
+    exec: (i) => vinc.ligarReembolso(i),
+  },
+  {
+    name: "reembolsos_pendentes",
+    rotulo: "Viu os reembolsos",
+    description: "Gastos marcados para reembolso que ainda não voltaram (quanto te devem).",
+    input_schema: () => ({ type: "object", properties: {} }),
+    exec: () => vinc.reembolsosPendentes(),
+  },
+  {
+    name: "vincular_ao_previsto",
+    rotulo: "Ligou ao previsto",
+    escreve: true,
+    description:
+      "Põe um gasto já feito dentro de um gasto previsto, mesmo em outra data (ex.: previsto 'Show' R$ 100 no dia 12; pagou o ingresso de R$ 50 ontem). O previsto fica só com o que falta e o gasto não conta duas vezes; o gasto passa para a categoria do previsto. Sem 'previsto', devolve as opções. valor: parte do gasto que entra (padrão: tudo, até o que falta).",
+    input_schema: () => ({
+      type: "object",
+      properties: { tx: id, previsto: id, mes: { type: "string", pattern: "^[0-9]{4}-[0-9]{2}$", description: "mês do previsto (só para previsto mensal)" }, valor: { type: "number", exclusiveMinimum: 0 } },
+      required: ["tx"],
+    }),
+    exec: (i) => (i.previsto ? vinc.vincularPrevisto(i) : { opcoes: vinc.previstosParaVincular(i.tx) }),
+  },
+  {
+    name: "desvincular_do_previsto",
+    rotulo: "Desligou do previsto",
+    escreve: true,
+    description: "Tira o gasto de dentro do previsto (o previsto volta a reservar o valor cheio).",
+    input_schema: () => ({ type: "object", properties: { tx: id }, required: ["tx"] }),
+    exec: (i) => vinc.desvincularPrevisto(i.tx),
   },
 );
 

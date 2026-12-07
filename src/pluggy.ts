@@ -6,6 +6,7 @@ import { fetchJson, log, agoraLocal, somaDias } from "./util.ts";
 import { setTimeout as esperar } from "node:timers/promises";
 import { categoriaPorRegra, classificarPendentes, PENDENTE } from "./categorizacao.ts";
 import { encontrarNotificacoes } from "./nubank.ts";
+import { encontrarReembolsos } from "./vinculos.ts";
 
 const API = "https://api.pluggy.ai";
 let apiKey: { valor: string; obtido: number } | null = null;
@@ -203,6 +204,7 @@ export async function sincronizar(dias = config.pluggy.syncDias): Promise<{ nova
   }
   await guardarPosicao();
   const enc = encontrarNotificacoes();
+  encontrarReembolsos();
   log(`Pluggy: ${novas} transações novas em ${lista.length} contas${enc ? ` · ${enc} do celular encontradas no banco` : ""}`);
   const classificadas = await classificarPendentes();
   return { novas, classificadas, contas: lista.length };

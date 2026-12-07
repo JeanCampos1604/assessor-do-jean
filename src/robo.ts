@@ -218,7 +218,8 @@ const PEDIR_LOGIN = {
 function tocar(destino: string) {
   const alvo = [...document.querySelectorAll<HTMLElement>("button, a, [role=button]")].find((e) => {
     const t = (e.innerText ?? "").trim();
-    return destino === "conexoes" ? t === "Conexões" || t === "Connections" : new RegExp(`^${destino}\\b[\\s\\S]*(ver detalhes|view details)`, "i").test(t);
+    // o texto do site às vezes vem sem o "s" final ("Ver detalhe ", "Conexõe "): aceita os dois
+    return destino === "conexoes" ? /^(conex[õo]es?|connections?)$/i.test(t) : new RegExp(`^${destino}\\b[\\s\\S]*(ver detalhe|view detail)`, "i").test(t);
   });
   alvo?.click();
   return !!alvo;

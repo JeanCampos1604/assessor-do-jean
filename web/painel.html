@@ -1567,7 +1567,7 @@ function linhaTx(t){
   const linha=el("div",{class:"tx"+(fora?" fora":"")},
     el("div",{class:"bolha",style:rec?"background:var(--good-soft);color:var(--good)":`background:color-mix(in srgb,${ca} 14%,transparent);color:${ca}`,"aria-hidden":"true",text:(t.descricao.match(/[a-zà-ú0-9]/i)||["•"])[0]}),
     el("div",{style:"min-width:0"},el("div",{class:"desc",title:t.descricao,text:t.descricao}),
-      el("div",{class:"meta"},t.conta&&selo(t.conta,"p"),t.conta&&el("span",{title:t.conta,text:mostrarNome(t.conta)}),t.pendente?el("span",{class:"chip warn"},ico("relogio"),"pendente"):null,t.origem==="notificacao"?el("span",{class:"chip",title:"Lançado pela notificação do Nubank; some quando o mesmo lançamento chegar pelo banco"},"do celular"):null,fora&&el("span",{text:"· fora dos totais"}))),
+      el("div",{class:"meta"},t.conta&&selo(t.conta,"p"),t.conta&&el("span",{title:t.conta,text:mostrarNome(t.conta)}),t.pendente?el("span",{class:"chip warn"},ico("relogio"),"pendente"):null,t.origem==="notificacao"?el("span",{class:"chip",title:"Lançado pela notificação do Nubank; some quando o mesmo lançamento chegar pelo banco"},"do celular"):null,...chipsLigacao(t),fora&&el("span",{text:"· fora dos totais"}))),
     el("div",{class:"lado"},el("div",{class:"v"+(rec?" pos":"")},comSinal(t.valor,t.tipo)),bt));
   linha.onclick=e=>{if(!e.target.closest("a"))escolherCategoria(t)};
   return linha;
@@ -2033,6 +2033,50 @@ function seletorCategorias(atual,escolher){
   nova.onclick=()=>{const f=formNovaCategoria(async nome=>{await escolher(nome)},"despesa","Criar e usar");nova.replaceWith(f.el);f.inp.focus()};
   box.append(el("p",{class:"folha-sec",text:"Não achou?"}),el("div",{class:"chips"},nova));
   return box}
+// ---------- reembolso e gasto dentro de um previsto ----------
+const parteDe=t=>(D.ligacoes?.partes||[]).find(p=>p.tx_id===t.id);
+function chipsLigacao(t){const p=parteDe(t);return[
+  t.reembolso>0?el("span",{class:"chip",title:"Vai ser reembolsado: só a sua parte conta no mês"},`volta ${brl(t.reembolso)}`):null,
+  t.reembolso_de?el("span",{class:"chip",title:"Devolução de um gasto: não conta como renda"},"reembolso"):null,
+  p?el("span",{class:"chip",title:"Faz parte de um gasto previsto"},"↳ "+p.nome):null]}
+async function feito(msg){fecharFolha();cache.clear();await carregar();avisar(msg)}
+function secaoLigacoes(t){
+  const box=el("div",{style:"margin-top:18px"});
+  const bt=(txt,f,cls="btn ghost sm")=>el("button",{class:cls,type:"button",style:"margin:4px 6px 0 0",onclick:()=>tentar(f)},txt);
+  if(t.tipo==="receita"){
+    if(t.reembolso_de){const r=(D.ligacoes?.reembolsos||[]).find(x=>x.id===t.id);
+      troca(box,el("p",{class:"folha-sec",text:"Reembolso"}),el("p",{class:"mut",text:`Devolução de "${r?.descricao||"um gasto"}": não conta como renda.`}),
+        bt("Não é reembolso",async()=>{await api("/api/reembolso/desligar",{id:t.id});await feito("Desligado.")}));return box}
+    const pend=D.ligacoes?.pendentes||[];if(!pend.length)return null;
+    troca(box,el("p",{class:"folha-sec",text:"É a devolução de um gasto?"}),
+      ...pend.slice(0,6).map(g=>bt(`${g.descricao} · ${brl(g.reembolso)}`,async()=>{await api("/api/reembolso/ligar",{receita:t.id,despesa:g.id});await feito("Ligado: essa entrada não conta como renda.")})));
+    return box}
+  // gasto: reembolso
+  const reemb=el("div",{});
+  const desenhaReemb=()=>{
+    if(t.reembolso>0)return troca(reemb,el("p",{class:"mut",text:`Volta ${brl(t.reembolso)}: só ${brl(t.valor-t.reembolso)} conta no seu mês.`}),
+      bt("Não vai mais voltar",async()=>{await api("/api/reembolso",{id:t.id,valor:0});await feito("Reembolso desmarcado.")}));
+    troca(reemb,bt("Vai ser reembolsado",()=>{
+      const inp=el("input",{type:"text",inputmode:"decimal",value:t.valor.toFixed(2).replace(".",","),"aria-label":"Quanto volta",style:"max-width:130px"});
+      troca(reemb,el("p",{class:"mut",text:"Quanto vai voltar? (paguei por alguém, a empresa devolve, rachou a conta)"}),
+        el("div",{class:"linha",style:"display:flex;gap:8px;align-items:center;margin-top:6px"},el("span",{text:"R$"}),inp,
+          el("button",{class:"btn pri sm",onclick:()=>tentar(async()=>{const v=Number(inp.value.replace(/\./g,"").replace(",","."));
+            await api("/api/reembolso",{id:t.id,valor:v});await feito(`Marcado: volta ${brl(v)}. Só ${brl(Math.max(t.valor-v,0))} conta no seu gasto.`)})},"Salvar")));
+      inp.focus();inp.select()}))};
+  desenhaReemb();
+  // gasto: dentro de um previsto
+  const prev=el("div",{style:"margin-top:8px"});const p=parteDe(t);
+  if(p)troca(prev,el("p",{class:"mut",text:`Faz parte de "${p.nome}" (${brl(p.valor)}): o previsto reserva só o que falta.`}),
+    bt("Tirar do previsto",async()=>{await api("/api/previsto/desvincular",{id:t.id});await feito("Tirado do previsto.")}));
+  else troca(prev,bt("Faz parte de um gasto previsto",async()=>{
+    const op=await api("/api/previsto/opcoes",{id:t.id});
+    if(!op.length)return troca(prev,el("p",{class:"mut",text:"Não há gasto previsto em aberto perto dessa data. Crie um na Agenda."}));
+    troca(prev,el("p",{class:"mut",text:"Qual? O previsto fica só com o que falta."}),
+      ...op.map(o=>bt(`${o.nome} · ${ddmm(o.data)} · falta ${brl(o.falta)}`,async()=>{
+        const r=await api("/api/previsto/vincular",{tx:t.id,previsto:o.id,mes:o.mes});
+        await feito(r.falta>0?`Ligado a ${o.nome}: faltam ${brl(r.falta)}.`:`Ligado: ${o.nome} está todo pago.`)})))}));
+  troca(box,el("p",{class:"folha-sec",text:"Este gasto"}),reemb,prev);
+  return box}
 function escolherCategoria(t){
   const aplicar=c=>tentar(async()=>{
     const r=await api("/api/categoria",{id:t.id,categoria:c});fecharFolha();cache.clear();await carregar();
@@ -2043,6 +2087,7 @@ function escolherCategoria(t){
     el("div",{class:"tx-resumo"},el("b",{text:t.descricao}),el("span",{class:rec?"pos":"",text:(rec?"+ ":"− ")+brl(t.valor)})),
     t.categoria===PEND&&el("p",{class:"mut",style:"margin-top:8px",text:"Este lançamento ainda espera a classificação automática."}),
     seletorCategorias(t.categoria,aplicar),
+    secaoLigacoes(t),
     el("div",{class:"acoes",style:"justify-content:space-between;margin-top:18px"},el("button",{class:"btn ghost sm",type:"button",onclick:()=>gerirCategorias(true)},"Gerenciar categorias"),el("span",{})))}
 
 // ---------- gestão de categorias ----------

@@ -278,8 +278,8 @@ export function quantoPossoGastar(categoria?: string, mesRef?: string) {
   if (!orc.length) return { erro: "Ainda não há plano. Gere com gerar_plano (aplicar=true)." };
 
   const tx = db
-    .prepare(`SELECT id, descricao, valor, categoria, tipo FROM transacoes WHERE tipo IN ('despesa', 'receita') AND data BETWEEN ? AND ?`)
-    .all(inicio, fim) as { id: number; descricao: string; valor: number; categoria: string; tipo: string }[];
+    .prepare(`SELECT id, descricao, valor, categoria, tipo, reembolso, reembolso_de FROM transacoes WHERE tipo IN ('despesa', 'receita') AND data BETWEEN ? AND ?`)
+    .all(inicio, fim) as { id: number; descricao: string; valor: number; categoria: string; tipo: string; reembolso: number | null; reembolso_de: number | null }[];
   const gasto = new Map<string, number>();
   // ids dos lançamentos que entraram na conta, para o painel mostrar o que compõe cada número
   const ids = new Map<string, number[]>();
@@ -289,9 +289,12 @@ export function quantoPossoGastar(categoria?: string, mesRef?: string) {
   const parcelas = idsDeParcelas(inicio.slice(0, 7));
   for (const t of tx) {
     if (FORA_DO_CONSUMO.includes(t.categoria) || fixas.has(chaveDescricao(t.descricao)) || parcelas.has(t.id)) continue;
-    // estorno de compra abate o gasto da própria categoria
-    if (t.tipo === "receita" && !deGasto.has(t.categoria)) continue;
-    gasto.set(t.categoria, (gasto.get(t.categoria) ?? 0) + (t.tipo === "receita" ? -t.valor : t.valor));
+    // estorno de compra abate o gasto da própria categoria; reembolso já foi descontado no gasto que ele devolve
+    if (t.tipo === "receita" && (!deGasto.has(t.categoria) || t.reembolso_de != null)) continue;
+    // gasto que vai ser reembolsado: só a parte que fica com você conta
+    const meu = t.tipo === "despesa" ? Math.max(t.valor - (t.reembolso ?? 0), 0) : t.valor;
+    if (t.tipo === "despesa" && meu === 0) continue;
+    gasto.set(t.categoria, (gasto.get(t.categoria) ?? 0) + (t.tipo === "receita" ? -t.valor : meu));
     ids.set(t.categoria, [...(ids.get(t.categoria) ?? []), t.id]);
   }
 
@@ -299,7 +302,7 @@ export function quantoPossoGastar(categoria?: string, mesRef?: string) {
   const mes = inicio.slice(0, 7);
   const ligados = new Set((db.prepare("SELECT ref FROM pagos WHERE mes = ?").all(mes) as { ref: string }[]).map((r) => r.ref));
   const previstos = previstosDoMes(mes)
-    .filter((p) => p.tipo === "despesa" && !ligados.has(`previsto:${p.id}`))
+    .filter((p) => p.tipo === "despesa" && p.valor > 0 && !ligados.has(`previsto:${p.id}`))
     .map((p) => ({ id: p.id, nome: p.nome, valor: p.valor, data: p.data, categoria: p.categoria ?? null }));
   const reservado = new Map<string, number>();
   for (const p of previstos) reservado.set(p.categoria ?? "", (reservado.get(p.categoria ?? "") ?? 0) + p.valor);

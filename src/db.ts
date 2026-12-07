@@ -128,7 +128,12 @@ CREATE TABLE IF NOT EXISTS pagos (ref TEXT NOT NULL, mes TEXT NOT NULL, PRIMARY 
   coluna("pagos", "tx_id", "INTEGER");
   coluna("pagos", "valor_real", "REAL");
   coluna("pagos", "no_cartao", "INTEGER");
+  // gasto que vai voltar (paguei por alguém, empresa reembolsa): quanto volta; e a entrada que devolveu
+  coluna("transacoes", "reembolso", "REAL");
+  coluna("transacoes", "reembolso_de", "INTEGER");
 }
+// pedaço de um previsto já pago antes ou fora do dia (ingresso pago agora de um passeio previsto para o dia 12)
+db.exec("CREATE TABLE IF NOT EXISTS previsto_partes (tx_id INTEGER PRIMARY KEY, previsto_id INTEGER NOT NULL, mes TEXT NOT NULL, valor REAL NOT NULL)");
 db.exec("CREATE TABLE IF NOT EXISTS boletos (ref TEXT NOT NULL, mes TEXT NOT NULL, codigo TEXT NOT NULL, PRIMARY KEY (ref, mes))");
 
 export function getParam(nome: string): string | undefined {

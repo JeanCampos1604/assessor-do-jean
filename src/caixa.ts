@@ -34,7 +34,7 @@ export function entradasReais(mes: string): Recebida[] {
   const doMes = db
     .prepare(
       `SELECT id, data, descricao, valor, conta, conta_id, categoria FROM transacoes
-       WHERE tipo = 'receita' AND data LIKE ? AND (categoria IN (SELECT nome FROM categorias WHERE grupo = 'receita') OR categoria = 'transferências')
+       WHERE tipo = 'receita' AND data LIKE ? AND reembolso_de IS NULL AND (categoria IN (SELECT nome FROM categorias WHERE grupo = 'receita') OR categoria = 'transferências')
        ORDER BY data, valor DESC`,
     )
     .all(`${mes}-%`) as unknown as (Recebida & { conta_id: string | null; categoria: string })[];
@@ -140,13 +140,22 @@ function fixasNoCartao(cartoes: Cartao[], hoje: string): Map<number, string> {
 export interface Previsto {
   id: number; tipo: "receita" | "despesa"; nome: string; valor: number; data: string; mensal: number;
   categoria: string | null; cartao: string | null;
+  /** valor cheio do previsto; `valor` é o que ainda falta, descontados os pedaços já pagos */
+  valor_total: number; ja_pago: number;
 }
 
 export function previstosDoMes(mes: string): Previsto[] {
   const todos = db.prepare("SELECT id, tipo, nome, valor, data, mensal, categoria, cartao FROM previstos WHERE ativo = 1").all() as unknown as Previsto[];
+  const partes = new Map(
+    (db.prepare("SELECT previsto_id, sum(valor) v FROM previsto_partes WHERE mes = ? GROUP BY previsto_id").all(mes) as { previsto_id: number; v: number }[]).map((r) => [r.previsto_id, r.v]),
+  );
   return todos
     .filter((p) => (p.mensal ? mesDe(p.data) <= mes : mesDe(p.data) === mes))
-    .map((p) => (p.mensal ? { ...p, data: dataNoMes(mes, Number(p.data.slice(8, 10))) } : p));
+    .map((p) => {
+      const pago = Math.round((partes.get(p.id) ?? 0) * 100) / 100;
+      const base = p.mensal ? { ...p, data: dataNoMes(mes, Number(p.data.slice(8, 10))) } : p;
+      return { ...base, valor_total: p.valor, ja_pago: pago, valor: Math.max(Math.round((p.valor - pago) * 100) / 100, 0) };
+    });
 }
 
 export function salvarPrevisto(p: { id?: unknown; tipo?: string; nome?: string; valor?: unknown; data?: string; mensal?: unknown; categoria?: unknown; cartao?: unknown }) {
@@ -204,7 +213,7 @@ const ligacao = (ref: string, mes: string) =>
 /** Lançamentos que podem ser o previsto: mesmo sentido, até 5 dias de diferença e valor parecido (±40%). */
 export function candidatos(id: number, mes: string) {
   const p = previstosDoMes(mes).find((x) => x.id === id);
-  if (!p || ligacao(`previsto:${p.id}`, mes)) return [];
+  if (!p || !p.valor || ligacao(`previsto:${p.id}`, mes)) return [];
   return db
     .prepare(
       `SELECT id, descricao, valor, data, conta FROM transacoes
@@ -264,7 +273,7 @@ function fatura(c: Cartao, mes: string, noCartao: Map<number, string>, hoje: str
     for (const n of [-2, -1, 0]) {
       const mesCompra = somaMes(mes, n);
       for (const p of previstosDoMes(mesCompra))
-        if (p.cartao === c.id && !ligacao(`previsto:${p.id}`, mesCompra) && faturaDaCompra(c, p.data) === mes)
+        if (p.cartao === c.id && p.valor > 0 && !ligacao(`previsto:${p.id}`, mesCompra) && faturaDaCompra(c, p.data) === mes)
           linhas.push({ nome: p.nome, valor: p.valor, data: p.data, previsto: true });
     }
   }
@@ -325,10 +334,13 @@ export function calendario(mes: string) {
     const l = ligacao(ref, mes);
     // previsto no cartão não aparece no dia da compra: está dentro da fatura
     if (p.cartao && !l) continue;
+    // pago em pedaços (ex.: ingresso antes do passeio): mostra o que falta; tudo pago vira pago
+    const coberto = p.ja_pago > 0 && p.valor === 0;
+    const detalhe = (p.mensal ? "todo mês" : "uma vez") + (p.ja_pago > 0 && !coberto ? ` · ${brl(p.ja_pago)} já pago de ${brl(p.valor_total)}` : "");
     eventos.push({
-      ref, mes, id: p.id, data: p.data, nome: p.nome, valor: l?.valor_real ?? p.valor,
+      ref, mes, id: p.id, data: p.data, nome: p.nome, valor: l?.valor_real ?? (coberto ? p.valor_total : p.valor),
       tipo: p.tipo === "receita" ? "entrada" : l?.no_cartao ? "lembrete" : "saida",
-      pago: !!l, origem: "previsto", detalhe: p.mensal ? "todo mês" : "uma vez", codigo: boleto(ref, mes),
+      pago: !!l || coberto, origem: "previsto", detalhe, codigo: boleto(ref, mes),
     });
   }
 
