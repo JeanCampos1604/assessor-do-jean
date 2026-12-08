@@ -96,7 +96,8 @@ async function mandar(msg: object, guardar?: { texto: string; tx?: number }) {
 function citada(contextId: unknown): string {
   if (!contextId) return "";
   const e = db.prepare("SELECT texto, tx FROM whatsapp_enviadas WHERE id = ?").get(String(contextId)) as { texto: string; tx: number | null } | undefined;
-  if (!e) return "";
+  // citou mensagem anterior a esse registro (ou de mais de 60 dias): o chat precisa saber que não vê qual é
+  if (!e) return "[Respondendo a uma mensagem antiga, que não consigo ver]\n";
   // o lançamento da notificação some quando o do banco chega: aí vale só o texto
   const tx = e.tx && db.prepare("SELECT 1 FROM transacoes WHERE id = ?").get(e.tx) ? e.tx : null;
   const texto = e.texto.replace(/\*/g, "").replace(/\s*\n\s*/g, " · ").slice(0, 400);
