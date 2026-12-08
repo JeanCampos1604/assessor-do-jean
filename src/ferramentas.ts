@@ -302,17 +302,19 @@ export const ferramentas: Ferramenta[] = [
     name: "salvar_despesa_fixa",
     rotulo: "Salvou conta fixa",
     escreve: true,
-    description: "Cadastra ou atualiza uma despesa fixa mensal. Use a 'chave' devolvida por detectar_despesas_fixas quando houver.",
+    description:
+      "Cadastra ou atualiza uma despesa fixa mensal. Para mudar uma que já existe (valor, dia do vencimento), mande o id dela (de listar_despesas_fixas) e só os campos que mudam. Para cadastrar, mande nome, valor e categoria (e a 'chave' devolvida por detectar_despesas_fixas, quando houver).",
     input_schema: () => ({
       type: "object",
       properties: {
+        id: { type: "integer", minimum: 1 },
         nome: { type: "string", maxLength: 120 },
         valor: { type: "number", exclusiveMinimum: 0, maximum: 1_000_000 },
         categoria: categoria(),
         dia: { type: "integer", minimum: 1, maximum: 31 },
         chave: { type: "string", maxLength: 120 },
       },
-      required: ["nome", "valor", "categoria"],
+      required: [],
     }),
     exec: (i) => plano.salvarFixa(i),
   },

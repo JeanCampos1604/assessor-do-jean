@@ -84,7 +84,16 @@ export function salvarDesconto({ id, dia_desconto, valor_cheio, dia }: { id: unk
   return { ok: true };
 }
 
-export function salvarFixa(p: { nome: string; valor: number; categoria: string; dia?: number; chave?: string }) {
+export function salvarFixa(p: { id?: number; nome?: string; valor?: number; categoria?: string; dia?: number; chave?: string }) {
+  // com id: atualiza a que já existe, só nos campos mandados (ex.: boleto do aluguel veio com outro valor)
+  if (p.id) {
+    const r = db
+      .prepare("UPDATE despesas_fixas SET nome = COALESCE(?, nome), valor = COALESCE(?, valor), categoria = COALESCE(?, categoria), dia = COALESCE(?, dia), ativa = 1 WHERE id = ?")
+      .run(p.nome ?? null, p.valor ?? null, p.categoria?.toLowerCase() ?? null, p.dia ?? null, p.id);
+    if (!r.changes) throw new Error("despesa fixa não encontrada");
+    return { ok: true, atualizada: db.prepare("SELECT id, nome, valor, categoria, dia FROM despesas_fixas WHERE id = ?").get(p.id) };
+  }
+  if (!p.nome || p.valor == null || !p.categoria) throw new Error("para cadastrar uma nova, mande nome, valor e categoria");
   const chave = p.chave ?? chaveDescricao(p.nome);
   db.prepare(
     `INSERT INTO despesas_fixas (nome, valor, categoria, dia, chave) VALUES (?, ?, ?, ?, ?)

@@ -47,10 +47,16 @@ const idPrint = (i: ItemPrint) =>
 export async function lerPrint(
   imagem: { tipo: string; base64: string },
   pedido: string,
-): Promise<{ itens: ItemPrint[]; observacao: string; saldoAtual: SaldoPrint | null }> {
+): Promise<{ itens: ItemPrint[]; observacao: string; saldoAtual: SaldoPrint | null; querLancar: boolean; conteudo: string }> {
   const lista = contas();
   const { data: hoje } = agoraLocal();
-  const r = await perguntarJson<{ itens: Omit<ItemPrint, "repetido">[]; saldo_atual: SaldoPrint | null; observacao: string }>({
+  const r = await perguntarJson<{
+    itens: Omit<ItemPrint, "repetido">[];
+    saldo_atual: SaldoPrint | null;
+    observacao: string;
+    quer_lancar: boolean;
+    conteudo: string;
+  }>({
     modelo: config.claude.modeloChat,
     imagem,
     timeoutMs: 150_000,
@@ -66,6 +72,8 @@ export async function lerPrint(
       "- saldo: o saldo depois da compra quando a notificação mostra (\"seu saldo em ... é R$ X\"); senão null.",
       "- Uma linha por lançamento, inclusive compras iguais repetidas. Ignore totais e propagandas.",
       "- saldo_atual: quando o print é a tela de uma conta e mostra o saldo disponível agora (ex.: app da Caju com o saldo da carteira no topo, ou Fixo + Flexível somados; app do banco com \"saldo disponível\"), devolva {conta, valor}; senão null. Não use limite de cartão nem fatura.",
+      "- quer_lancar: true quando o pedido está vazio ou pede para lançar/registrar o que aparece no print; false quando pede outra coisa (atualizar o valor ou o vencimento de uma conta fixa ou boleto, salvar código, perguntar, comparar, conferir).",
+      "- conteudo: o que o print mostra de útil, em até duas linhas, com os dados como aparecem: quem, valor, vencimento ou data (com o ano, quando aparece), situação (\"Para pagar\", \"Pago\") e o código do boleto quando visível inteiro.",
     ].join("\n"),
     schema: {
       type: "object",
@@ -97,8 +105,10 @@ export async function lerPrint(
           ],
         },
         observacao: { type: "string", maxLength: 400 },
+        quer_lancar: { type: "boolean" },
+        conteudo: { type: "string", maxLength: 600 },
       },
-      required: ["itens", "saldo_atual", "observacao"],
+      required: ["itens", "saldo_atual", "observacao", "quer_lancar", "conteudo"],
     },
     entrada: [
       `<contas_do_app>\n${lista.map((c) => `${c.nome} (${c.tipo})`).join("\n")}\n</contas_do_app>`,
@@ -131,7 +141,8 @@ export async function lerPrint(
   }
   const s = r.saldo_atual;
   const saldoAtual = s && lista.some((c) => c.nome === s.conta) && Number.isFinite(s.valor) ? { conta: s.conta, valor: Math.round(s.valor * 100) / 100 } : null;
-  return { itens, observacao: r.observacao ?? "", saldoAtual };
+  // sem pedido escrito, print é para lançar (o comportamento de sempre)
+  return { itens, observacao: r.observacao ?? "", saldoAtual, querLancar: !pedido.trim() || r.quer_lancar !== false, conteudo: (r.conteudo ?? "").trim() };
 }
 
 /** Saldo da conta como o print mostra agora; null quando é igual ao que o app já tem. */
