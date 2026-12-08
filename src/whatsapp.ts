@@ -16,7 +16,10 @@ db.exec(`
 CREATE TABLE IF NOT EXISTS whatsapp_recebidas (id TEXT PRIMARY KEY, quando TEXT NOT NULL DEFAULT (datetime('now')));
 CREATE TABLE IF NOT EXISTS whatsapp_pagas (id INTEGER PRIMARY KEY, mes TEXT NOT NULL, quando TEXT NOT NULL DEFAULT (datetime('now')), resumo TEXT);
 CREATE TABLE IF NOT EXISTS whatsapp_troca (quem TEXT PRIMARY KEY, quando TEXT NOT NULL DEFAULT (datetime('now')));
+-- o que cada mensagem enviada dizia (e de qual lançamento falava): quando o dono responde citando uma, o chat sabe qual é
+CREATE TABLE IF NOT EXISTS whatsapp_enviadas (id TEXT PRIMARY KEY, texto TEXT NOT NULL, tx INTEGER, quando TEXT NOT NULL DEFAULT (datetime('now')));
 `);
+db.exec("DELETE FROM whatsapp_enviadas WHERE quando < datetime('now', '-60 days')");
 
 const env = (n: string, d = "") => process.env[n] || d;
 const cfg = {
@@ -80,15 +83,34 @@ async function graph(caminho: string, corpo?: unknown) {
   if (!r.ok) throw new ErroMeta(Number(j?.error?.code ?? r.status), String(j?.error?.message ?? r.status).slice(0, 200));
   return j;
 }
-const mandar = (msg: object) => graph(`${cfg.telefoneId}/messages`, { messaging_product: "whatsapp", to: destino(), ...msg });
+/** Envia e guarda o texto com o id que a Meta deu, para reconhecer a mensagem quando ela for citada. */
+async function mandar(msg: object, guardar?: { texto: string; tx?: number }) {
+  const j = await graph(`${cfg.telefoneId}/messages`, { messaging_product: "whatsapp", to: destino(), ...msg });
+  const id = j?.messages?.[0]?.id;
+  if (id && guardar?.texto)
+    db.prepare("INSERT OR REPLACE INTO whatsapp_enviadas (id, texto, tx) VALUES (?, ?, ?)").run(String(id), guardar.texto.slice(0, 1500), guardar.tx ?? null);
+  return j;
+}
+
+/** A mensagem do Assessor que o dono citou ao responder, como contexto para o chat. */
+function citada(contextId: unknown): string {
+  if (!contextId) return "";
+  const e = db.prepare("SELECT texto, tx FROM whatsapp_enviadas WHERE id = ?").get(String(contextId)) as { texto: string; tx: number | null } | undefined;
+  if (!e) return "";
+  // o lançamento da notificação some quando o do banco chega: aí vale só o texto
+  const tx = e.tx && db.prepare("SELECT 1 FROM transacoes WHERE id = ?").get(e.tx) ? e.tx : null;
+  const texto = e.texto.replace(/\*/g, "").replace(/\s*\n\s*/g, " · ").slice(0, 400);
+  return `[Respondendo à sua mensagem: "${texto}"${tx ? ` (lançamento id ${tx})` : ""}]\n`;
+}
 
 // **negrito** do chat vira *negrito* do WhatsApp
 const formatar = (t: string) => t.replace(/\*\*(.+?)\*\*/g, "*$1*").slice(0, 4000);
 
-export const enviarTexto = (texto: string) => mandar({ type: "text", text: { body: formatar(texto), preview_url: false } });
+export const enviarTexto = (texto: string, tx?: number) => mandar({ type: "text", text: { body: formatar(texto), preview_url: false } }, { texto, tx });
 
 function enviarBotoes(texto: string, token: string) {
-  return mandar({
+  return mandar(
+    {
     type: "interactive",
     interactive: {
       type: "button",
@@ -100,18 +122,20 @@ function enviarBotoes(texto: string, token: string) {
         ],
       },
     },
-  });
+    },
+    { texto },
+  );
 }
 
 /** Aviso fora da janela: modelo aprovado pela Meta, pago. Só sai dentro do teto. */
-async function enviarModelo(texto: string) {
+async function enviarModelo(texto: string, tx?: number) {
   if (!cabeNoTeto()) return false;
   // parâmetro de modelo não aceita quebra de linha nem muitos espaços seguidos
   const param = texto.replace(/^\s*•\s*/, "").replace(/\s*\n+\s*(•\s*)?/g, " · ").replace(/\s{2,}/g, " ").slice(0, 900);
   await mandar({
     type: "template",
     template: { name: cfg.modelo, language: { code: cfg.idioma }, components: [{ type: "body", parameters: [{ type: "text", text: param }] }] },
-  });
+  }, { texto: param, tx });
   db.prepare("INSERT INTO whatsapp_pagas (mes, resumo) VALUES (?, ?)").run(mesAtual(), param.slice(0, 200));
   return true;
 }
@@ -123,19 +147,19 @@ async function enviarModelo(texto: string) {
  * - fechada e `pago`: modelo pago, dentro do teto;
  * - fechada e não `pago` (gastos do dia a dia): não vale pagar, fica na notificação.
  */
-export async function avisarNoWhats(texto: string, pago: boolean): Promise<boolean> {
+export async function avisarNoWhats(texto: string, pago: boolean, tx?: number): Promise<boolean> {
   if (!whatsLigado()) return false;
   try {
     if (janelaAberta()) {
-      await enviarTexto(texto);
+      await enviarTexto(texto, tx);
       return true;
     }
-    return pago ? await enviarModelo(texto) : false;
+    return pago ? await enviarModelo(texto, tx) : false;
   } catch (e) {
     // 131047: a janela de 24 h fechou antes do esperado
     if (e instanceof ErroMeta && e.codigo === 131047) {
       setParam("whatsapp_ultima_recebida", "");
-      return pago ? await enviarModelo(texto).catch(() => false) : false;
+      return pago ? await enviarModelo(texto, tx).catch(() => false) : false;
     }
     log("whatsapp:", (e as Error).message);
     return false;
@@ -184,7 +208,7 @@ async function baixarImagem(id: string) {
 }
 
 /** Áudio: vira texto no servidor e segue como mensagem escrita; a resposta mostra o que foi entendido. */
-async function tratarAudio(id: string) {
+async function tratarAudio(id: string, cit = "") {
   if (!transcricaoLigada()) return enviarTexto("Ainda não consigo ouvir áudio. Escreva ou mande um print.");
   // nota de voz do WhatsApp (opus) tem uns 2 KB por segundo: 1,5 MB passa bem dos 3 minutos
   const { bytes } = await baixarMidia(id, 1_500_000).catch((e) => {
@@ -193,7 +217,7 @@ async function tratarAudio(id: string) {
   });
   const texto = await transcrever(bytes);
   if (!texto) return enviarTexto("Não entendi o áudio. Pode repetir ou escrever?");
-  const r = await conversar(`🎤 ${texto}`);
+  const r = await conversar(`${cit}🎤 ${texto}`);
   const ele = r.mensagens.find((m) => m.papel === "assistant");
   if (ele) ele.texto = `🎤 _"${texto.slice(0, 300)}${texto.length > 300 ? "…" : ""}"_\n\n${ele.texto}`;
   return responder(r);
@@ -254,9 +278,11 @@ async function tratar(m: any) {
   setParam("whatsapp_wa_id", String(m.from));
   try {
     if (m.type === "text" && SILENCIOSA.test(String(m.text?.body ?? ""))) return log("whatsapp: conversa mantida aberta (mensagem silenciosa)");
-    if (m.type === "text") return await responder(await conversar(String(m.text?.body ?? "")));
-    if (m.type === "audio") return await tratarAudio(String(m.audio?.id));
-    if (m.type === "image") return await responder(await conversarComImagem({ imagem: await baixarImagem(String(m.image?.id)), texto: m.image?.caption ?? "" }));
+    // resposta citando uma mensagem do Assessor (ex.: o aviso de um gasto): o chat recebe qual era
+    const cit = citada(m.context?.id);
+    if (m.type === "text") return await responder(await conversar(cit + String(m.text?.body ?? "")));
+    if (m.type === "audio") return await tratarAudio(String(m.audio?.id), cit);
+    if (m.type === "image") return await responder(await conversarComImagem({ imagem: await baixarImagem(String(m.image?.id)), texto: cit + (m.image?.caption ?? "") }));
     if (m.type === "interactive" && m.interactive?.type === "button_reply") {
       const [acao, token] = String(m.interactive.button_reply.id).split(/:(.*)/s);
       const r = await confirmar({ token, aceitar: acao === "sim" });

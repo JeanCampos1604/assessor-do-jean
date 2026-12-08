@@ -127,8 +127,9 @@ async function umaVez(chave: string, n: Notificacao) {
 }
 
 /** Movimento do dia a dia (gasto, entrada, Caju): WhatsApp se a conversa estiver aberta (grátis), senão notificação. */
-async function entregar(n: Notificacao) {
-  if (await whats.avisarNoWhats(`*${n.titulo}*\n${n.texto}`, false)) return;
+// tx: o lançamento de que o aviso fala (responder citando o aviso no WhatsApp mexe nele)
+async function entregar(n: Notificacao, tx?: number) {
+  if (await whats.avisarNoWhats(`*${n.titulo}*\n${n.texto}`, false, tx)) return;
   if (temAparelho()) await enviar(n);
 }
 
@@ -147,10 +148,10 @@ export async function compraCaju(c: { valor: number; loja: string; conta: string
 }
 
 /** lançamento do Nubank que chegou pela notificação do iPhone */
-export async function lancadoPeloCelular(l: { tipo: string; valor: number; descricao: string; categoria: string }) {
+export async function lancadoPeloCelular(l: { id?: number; tipo: string; valor: number; descricao: string; categoria: string }) {
   if (!temDestino()) return;
-  if (l.tipo === "receita") return entregar({ titulo: `Entrou ${brl(l.valor)}`, texto: l.descricao, url: "/#trans", tag: "nubank" });
-  await entregar({ titulo: `${brl(l.valor)} em ${l.descricao}`, texto: restanteDe(l.categoria) ?? l.categoria, url: "/#plano", tag: "nubank" });
+  if (l.tipo === "receita") return entregar({ titulo: `Entrou ${brl(l.valor)}`, texto: l.descricao, url: "/#trans", tag: "nubank" }, l.id);
+  await entregar({ titulo: `${brl(l.valor)} em ${l.descricao}`, texto: restanteDe(l.categoria) ?? l.categoria, url: "/#plano", tag: "nubank" }, l.id);
 }
 
 // ---------- depois de cada sincronização: gastos e entradas novos ----------
@@ -180,10 +181,10 @@ export async function lancamentosNovos() {
 
   const gastos = novos.filter((t) => t.tipo === "despesa");
   const entradas = novos.filter((t) => t.tipo === "receita");
-  for (const t of entradas) await entregar({ titulo: `Entrou ${brl(t.valor)}`, texto: loja(t.descricao), url: "/#trans", tag: `tx${t.id}` });
+  for (const t of entradas) await entregar({ titulo: `Entrou ${brl(t.valor)}`, texto: loja(t.descricao), url: "/#trans", tag: `tx${t.id}` }, t.id);
   if (gastos.length && gastos.length <= 3)
     for (const t of gastos)
-      await entregar({ titulo: `${brl(t.valor)} em ${loja(t.descricao)}`, texto: restanteDe(t.categoria) ?? t.categoria, url: "/#plano", tag: `tx${t.id}` });
+      await entregar({ titulo: `${brl(t.valor)} em ${loja(t.descricao)}`, texto: restanteDe(t.categoria) ?? t.categoria, url: "/#plano", tag: `tx${t.id}` }, t.id);
   else if (gastos.length) {
     const cats = [...new Set(gastos.map((t) => t.categoria))].slice(0, 3);
     await entregar({

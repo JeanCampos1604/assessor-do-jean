@@ -97,8 +97,8 @@ export async function receberNotificacaoNubank(titulo: string, texto: string, da
     .run(l.tipo, l.valor, l.descricao, categoria, data, conta, id, CONTA_NOTIF);
   if (!r.changes) return { lancada: false as const, repetida: true };
   await classificarPendentes().catch(() => {});
-  const salvo = db.prepare("SELECT categoria FROM transacoes WHERE external_id = ?").get(id) as { categoria: string } | undefined;
-  return { lancada: true as const, ...l, conta, categoria: salvo?.categoria ?? categoria };
+  const salvo = db.prepare("SELECT id, categoria FROM transacoes WHERE external_id = ?").get(id) as { id: number; categoria: string } | undefined;
+  return { lancada: true as const, ...l, id: salvo?.id, conta, categoria: salvo?.categoria ?? categoria };
 }
 
 /**
