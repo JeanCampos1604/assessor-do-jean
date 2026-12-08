@@ -1801,6 +1801,8 @@ function abrirEvento(e){
     el("span",{class:"n"},el("b",{text:i.nome}),i.previsto?el("span",{text:"ainda vai ser cobrada"}):null),el("span",{class:"v"+(i.valor<0?" ent":""),text:brl(i.valor)})))));
   if(e.tipo==="lembrete")partes.push(el("p",{class:"mut",text:"No cartão: o valor já está somado na fatura."}));
   if(!e.semPago&&e.tipo!=="entrada")partes.push(el("button",{class:"btn pri",onclick:()=>tentar(async()=>{await gravar("/api/pago",{ref:e.ref,mes:e.mes,pago:!e.pago},e.pago?"Marcado como não pago.":"Marcado como pago.");fecharFolha()})},e.pago?"Desfazer pagamento":"Já paguei"));
+  if(e.origem==="salario")partes.push(el("p",{class:"mut",text:"Entra sozinho todo mês, no dia em que o salário costuma cair. O valor vem do salário base do Plano do mês; quando o salário cai, mostra o que entrou de verdade."}),
+    el("button",{class:"btn",onclick:()=>{fecharFolha();setTimeout(()=>irPara("ajustes"),60)}},"Mudar o salário base"));
   if(e.origem==="fixa"){const f=D.fixas.find(x=>x.id===e.id);if(f)partes.push(el("button",{class:"btn",onclick:()=>formDesconto(f)},"Vencimento e desconto"))}
   if(e.origem==="previsto"&&!e.pago){const alvo=el("div");partes.push(alvo);
     tentar(async()=>{const l=await api(`/api/candidatos?id=${e.id}&mes=${e.mes}`);if(!l.length)return;

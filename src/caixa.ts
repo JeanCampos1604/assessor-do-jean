@@ -287,7 +287,7 @@ function fatura(c: Cartao, mes: string, noCartao: Map<number, string>, hoje: str
 const limpo = (nome: string) => nome.split("|").pop()!.trim(); // "Pagamento efetuado|VERO S.A." -> "VERO S.A."
 export interface Evento {
   ref: string; mes: string; data: string; tipo: "saida" | "entrada" | "lembrete"; nome: string; valor: number; pago: boolean;
-  origem: "fixa" | "fatura" | "previsto"; detalhe: string; id?: number; codigo?: string;
+  origem: "fixa" | "fatura" | "previsto" | "salario"; detalhe: string; id?: number; codigo?: string;
   itens?: { nome: string; valor: number; data: string; previsto: boolean }[];
 }
 
@@ -344,13 +344,17 @@ export function calendario(mes: string) {
     });
   }
 
+  // salário fixo: todo mês, no dia em que costuma cair, pelo salário base do plano (sem hora extra)
+  const sal = salarioDoMes(mes, hoje);
+  if (sal) eventos.push(sal);
+
   eventos.sort((a, b) => a.data.localeCompare(b.data) || b.valor - a.valor);
   const saidas = eventos.filter((e) => e.tipo === "saida");
   // o que já caiu de verdade no mês, sem transferências entre contas conectadas, resgates e estornos
   const recebidas = entradasReais(mes);
   // entrada prevista que já caiu (mesmo valor, perto da data) conta como recebida, mesmo sem a ligação manual
   const usadas = new Set<number>();
-  for (const e of eventos.filter((e) => e.tipo === "entrada" && !e.pago)) {
+  for (const e of eventos.filter((e) => e.tipo === "entrada" && !e.pago && e.origem !== "salario")) {
     const r = recebidas.find((r) => !usadas.has(r.id) && Math.abs(r.valor - e.valor) <= Math.max(e.valor * 0.1, 1) && Math.abs(diasAte(e.data, r.data)) <= 7);
     if (r) {
       usadas.add(r.id);
@@ -367,6 +371,35 @@ export function calendario(mes: string) {
     recebidas, recebido, faltaEntrar,
     // entrada prevista já ligada a um crédito está em "recebidas": não conta duas vezes
     entraNoMes: soma([recebido, faltaEntrar]),
+  };
+}
+
+/** Dia em que o salário costuma cair: o mais comum do maior crédito de salário de cada um dos últimos meses (padrão 5). */
+function diaDoSalario(mes: string): number {
+  const l = db
+    .prepare(
+      `SELECT substr(data, 1, 7) m, data, max(valor) v FROM transacoes
+       WHERE tipo = 'receita' AND categoria = 'salário' AND data >= ? AND data < ? GROUP BY m ORDER BY m DESC LIMIT 4`,
+    )
+    .all(`${somaMes(mes, -4)}-01`, `${mes}-01`) as { data: string }[];
+  if (!l.length) return 5;
+  const dias = l.map((x) => Number(x.data.slice(8, 10))).sort((a, b) => a - b);
+  return dias[Math.floor((dias.length - 1) / 2)];
+}
+
+/** O salário do mês no calendário: previsto até cair; caído (crédito de salário de pelo menos metade da base), mostra o que entrou. */
+function salarioDoMes(mes: string, hoje: string): Evento | null {
+  const base = Number(getParam("renda_mensal")) || 0;
+  if (!(base > 0) || mes < mesDe(hoje)) return null;
+  const creditos = db
+    .prepare("SELECT valor, data FROM transacoes WHERE tipo = 'receita' AND categoria = 'salário' AND reembolso_de IS NULL AND data LIKE ? ORDER BY valor DESC")
+    .all(`${mes}-%`) as { valor: number; data: string }[];
+  const recebido = soma(creditos.map((x) => x.valor));
+  const caiu = recebido >= base * 0.5;
+  return {
+    ref: "salario", mes, data: caiu ? creditos[0].data : dataNoMes(mes, diaDoSalario(mes)), tipo: "entrada", nome: "Salário", origem: "salario",
+    valor: caiu ? recebido : base, pago: caiu,
+    detalhe: caiu ? "já caiu" : "previsão pelo salário base (sem hora extra)",
   };
 }
 
@@ -399,7 +432,7 @@ function projecaoDoMes(mes: string, debito: number) {
   const cal = calendario(mes);
   const mensais = new Set(previstosDoMes(mes).filter((p) => p.mensal && p.tipo === "receita").map((p) => `previsto:${p.id}`));
   // entrada "todo mês" é o próprio salário informado; só soma as avulsas (13º, venda, reembolso)
-  const extras = soma(cal.eventos.filter((e) => e.tipo === "entrada" && !mensais.has(e.ref)).map((e) => e.valor));
+  const extras = soma(cal.eventos.filter((e) => e.tipo === "entrada" && !mensais.has(e.ref) && e.origem !== "salario").map((e) => e.valor));
   const entradas = soma([rendaBase(), extras]);
   const meta = Number(getParam("meta_poupanca")) || 0;
   const compromissos = cal.total;
