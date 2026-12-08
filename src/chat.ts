@@ -24,12 +24,16 @@ interface Dados {
   acoes?: Acao[];
   confirmacoes?: string[]; // tokens
   alterou?: boolean;
+  aviso?: boolean; // aviso automático (ex.: gasto novo) que saiu pelo WhatsApp
+  tx?: number; // lançamento de que o aviso fala
 }
 export interface Mensagem {
   id: number;
   papel: "user" | "assistant";
   texto: string;
   criado_em: string;
+  aviso?: boolean;
+  tx?: number;
   acoes?: Acao[];
   confirmacoes?: { token: string; resumo: string; estado: string }[];
 }
@@ -42,6 +46,8 @@ function linha(r: { id: number; papel: "user" | "assistant"; texto: string; dado
   const d: Dados = r.dados ? JSON.parse(r.dados) : {};
   const m: Mensagem = { id: r.id, papel: r.papel, texto: r.texto, criado_em: r.criado_em };
   if (d.acoes?.length) m.acoes = d.acoes;
+  if (d.aviso) m.aviso = true;
+  if (d.tx) m.tx = d.tx;
   if (d.confirmacoes?.length) {
     const sel = db.prepare("SELECT token, ferramenta, resumo, estado, criado_em FROM chat_confirmacoes WHERE token = ?");
     m.confirmacoes = d.confirmacoes
@@ -90,6 +96,14 @@ function gravar(papel: "user" | "assistant", texto: string, dados?: Dados): Mens
   return linha(r);
 }
 
+/**
+ * Aviso automático que chegou ao dono pelo WhatsApp (gasto novo, entrada, Caju), gravado na conversa:
+ * sem isso o chat não sabe do que se fala quando ele responde "coloca como reembolsável" logo depois.
+ */
+export function avisoNaConversa(texto: string, tx?: number) {
+  gravar("assistant", texto.replace(/\*/g, "").slice(0, 1500), { aviso: true, ...(tx ? { tx } : {}) });
+}
+
 export function limparConversa() {
   // confirmações pendentes deixam de valer junto com a conversa
   db.prepare("UPDATE chat_confirmacoes SET estado = 'cancelado' WHERE estado = 'pendente'").run();
@@ -118,6 +132,7 @@ Como você trabalha:
 - Registrar gasto: use registrar_transacao com a categoria mais adequada e confirme em uma linha. As contas conectadas já importam cartão e conta sozinhas; se parecer um gasto que vai aparecer no extrato, pergunte antes de registrar em duplicidade.
 - Corrigir categoria: editar_transacao (o sistema aprende para os próximos iguais).
 - Mensagem que começa com [Respondendo à sua mensagem: "..."]: o usuário respondeu citando essa mensagem no WhatsApp, e o pedido é sobre o que ela diz. Se vier "(lançamento id N)", use esse id; senão, ache o lançamento pela loja, valor e data do texto citado com listar_transacoes. Nunca aplique o pedido a outro lançamento (por exemplo, ao último assunto da conversa); se não achar, pergunte. Com [Respondendo a uma mensagem antiga, que não consigo ver], diga que não consegue ver a mensagem citada e peça a loja e o valor (ou que copie o texto), sem chutar.
+- Pedido sem citação que não diz de qual lançamento é ("coloca como reembolsável", "isso é mercado"): se a mensagem logo antes dele no histórico for um "Assessor (aviso automático, lançamento id N)", o pedido é sobre o lançamento N, não sobre um assunto anterior da conversa. Se não houver aviso logo antes e mais de um lançamento puder ser o alvo, pergunte qual (loja, valor e data de cada um) antes de alterar.
 - Apagar lançamento ou remover conta fixa: chame a ferramenta; o painel mostra um botão para o usuário confirmar. Diga que é só tocar em confirmar. Nunca diga que já apagou.
 - Plano: gerar_plano com aplicar=false para mostrar; aplicar=true só depois que o usuário aprovar.
 - "Posso comprar X?" (ou "dá para parcelar?"): use simular_compra (com a categoria certa e o número de parcelas; se ele não disser, simule à vista e também em 3x). Comece com um veredito claro: "Pode", "Pode, mas guarda menos" ou "Melhor não", e depois os números que decidem (de qual envelope sai e quanto sobra nele; parcelado, a menor sobra e em que mês). O objetivo dele é usar o cartão sem se endividar: se o parcelado apertar algum mês, diga qual. Veredito "piora_meses_que_ja_nao_fecham": esses meses já ficam negativos pelo salário base (sem hora extra) antes da compra; diga isso com os números, que a parcela aumenta a falta, e sugira à vista se couber ou esperar a hora extra entrar.
@@ -170,7 +185,9 @@ interface Passo {
 }
 
 function entrada(hist: Mensagem[], pedido: string, passos: Passo[], ultimo: boolean) {
-  const h = hist.map((m) => `${m.papel === "user" ? "Usuário" : "Assessor"}: ${m.texto.replace(/</g, "‹")}`).join("\n");
+  const quem = (m: Mensagem) =>
+    m.papel === "user" ? "Usuário" : m.aviso ? `Assessor (aviso automático${m.tx ? `, lançamento id ${m.tx}` : ""})` : "Assessor";
+  const h = hist.map((m) => `${quem(m)}: ${m.texto.replace(/</g, "‹")}`).join("\n");
   return [
     h && `<historico>\n${h}\n</historico>`,
     `<pedido>\n${pedido.replace(/</g, "‹")}\n</pedido>`,

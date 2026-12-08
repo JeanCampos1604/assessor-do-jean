@@ -11,7 +11,7 @@ import { sincronizar } from "./pluggy.ts";
 import { agoraLocal, brl, log } from "./util.ts";
 import * as whats from "./whatsapp.ts";
 import { fechamentoDoMes, resumoFechamento, textoFechamento } from "./fechamento.ts";
-import { mensagemDoAssessor } from "./chat.ts";
+import { avisoNaConversa, mensagemDoAssessor } from "./chat.ts";
 import * as agenda from "./agenda.ts";
 import { lembretesDeAnotacao } from "./anotacoes.ts";
 
@@ -129,7 +129,9 @@ async function umaVez(chave: string, n: Notificacao) {
 /** Movimento do dia a dia (gasto, entrada, Caju): WhatsApp se a conversa estiver aberta (grátis), senão notificação. */
 // tx: o lançamento de que o aviso fala (responder citando o aviso no WhatsApp mexe nele)
 async function entregar(n: Notificacao, tx?: number) {
-  if (await whats.avisarNoWhats(`*${n.titulo}*\n${n.texto}`, false, tx)) return;
+  const texto = `*${n.titulo}*\n${n.texto}`;
+  // saiu no WhatsApp: entra também na conversa, para "coloca como reembolsável" logo depois saber de qual lançamento é
+  if (await whats.avisarNoWhats(texto, false, tx)) return avisoNaConversa(texto, tx);
   if (temAparelho()) await enviar(n);
 }
 
