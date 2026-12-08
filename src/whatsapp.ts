@@ -226,7 +226,7 @@ const mensagemDeErro = (e: unknown) => {
   return (e as any).status === 409 ? "Ainda estou respondendo a mensagem anterior. Já te respondo." : `Não deu certo: ${m}`;
 };
 
-// número do dono para mostrar: 5519991789064 -> +55 19 99178-9064
+// número do dono para mostrar: 5511912345678 -> +55 11 91234-5678
 const numeroBonito = (n: string) => n.replace(/^(\d{2})(\d{2})(\d{4,5})(\d{4})$/, "+$1 $2 $3-$4");
 
 /**
@@ -280,11 +280,13 @@ async function lerBruto(req: IncomingMessage) {
   return Buffer.concat(partes);
 }
 
+// nome mostrado na página de privacidade (a Meta pede uma para publicar o app)
+const NOME = (process.env.ASSESSOR_NOME || "Meu Assessor").replace(/[<>&"]/g, "");
 const PRIVACIDADE = `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Política de privacidade · Assessor do Jean</title>
+<title>Política de privacidade · ${NOME}</title>
 <style>body{font:16px/1.6 system-ui,sans-serif;max-width:680px;margin:40px auto;padding:0 20px;color:#1b1f27}h1{font-size:24px}h2{font-size:18px;margin-top:28px}</style></head><body>
-<h1>Política de privacidade · Assessor do Jean</h1>
-<p>O Assessor do Jean é um assistente financeiro de uso pessoal, que atende um único usuário: o próprio dono. Não é um serviço aberto ao público.</p>
+<h1>Política de privacidade · ${NOME}</h1>
+<p>O ${NOME} é um assistente financeiro de uso pessoal, que atende um único usuário: o próprio dono. Não é um serviço aberto ao público.</p>
 <h2>Mensagens do dono</h2>
 <p>As mensagens enviadas pelo dono são usadas só para responder e registrar os lançamentos que ele pedir. Ficam guardadas no servidor privado dele, com o histórico da conversa. Para entender o pedido, o texto é processado pelo Claude (Anthropic).</p>
 <h2>Mensagens de outras pessoas</h2>
