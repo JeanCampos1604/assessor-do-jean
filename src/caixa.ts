@@ -158,7 +158,16 @@ export function previstosDoMes(mes: string): Previsto[] {
     });
 }
 
-export function salvarPrevisto(p: { id?: unknown; tipo?: string; nome?: string; valor?: unknown; data?: string; mensal?: unknown; categoria?: unknown; cartao?: unknown }) {
+export function salvarPrevisto(entrada: { id?: unknown; tipo?: string; nome?: string; valor?: unknown; data?: string; mensal?: unknown; categoria?: unknown; cartao?: unknown }) {
+  // com id, o que não veio fica como está (o chat manda só o que muda, ex.: o valor do boleto)
+  let p = entrada;
+  if (entrada.id != null && entrada.id !== "") {
+    const atual = db.prepare("SELECT tipo, nome, valor, data, mensal, categoria, cartao FROM previstos WHERE id = ? AND ativo = 1").get(Number(entrada.id)) as
+      | Record<string, unknown>
+      | undefined;
+    if (!atual) throw new Error("Esse previsto não existe mais");
+    p = { ...atual, ...Object.fromEntries(Object.entries(entrada).filter(([, v]) => v !== undefined)) };
+  }
   const nome = String(p.nome ?? "").trim().slice(0, 80);
   const valor = Number(p.valor);
   const data = String(p.data ?? "");

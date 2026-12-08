@@ -153,13 +153,19 @@ export async function compraCaju(c: { valor: number; loja: string; conta: string
 /** boleto novo no Nubank (DDA): conta fixa atualizada, ou o aviso de que não há uma */
 export async function boletoChegou(b: BoletoNubank) {
   if (b.repetido || !temDestino()) return;
+  const igual = (x: { de: number; para: number }) => Math.abs(x.de - x.para) < 0.005;
+  const linhas: string[] = [];
   const f = b.fixa;
-  const texto = !f
-    ? `Não achei conta fixa de ${b.beneficiario}. Se for todo mês, me peça para cadastrar.`
-    : Math.abs(f.de - f.para) < 0.005
-      ? `Mesmo valor da conta fixa ${f.nome}.`
-      : `Atualizei a conta fixa ${f.nome}${f.campo === "valor_cheio" ? " (valor sem desconto)" : ""}: de ${brl(f.de)} para ${brl(f.para)}.`;
-  await entregar({ titulo: `Boleto novo: ${brl(b.valor)} · ${b.beneficiario}`, texto, url: "/#plano", tag: "boleto" });
+  if (f)
+    linhas.push(igual(f) ? `Mesmo valor da conta fixa ${f.nome}.` : `Atualizei a conta fixa ${f.nome}${f.campo === "valor_cheio" ? " (valor sem desconto)" : ""}: de ${brl(f.de)} para ${brl(f.para)}.`);
+  for (const p of b.previstos ?? [])
+    linhas.push(igual(p) ? `Mesmo valor do previsto ${p.nome}.` : `Atualizei o previsto ${p.nome}${p.mensal ? " (todo mês)" : ""}: de ${brl(p.de)} para ${brl(p.para)}.`);
+  if (!f && !b.previstos?.length) {
+    if (b.talvez?.length)
+      linhas.push(`Não achei pelo nome. Pode ser ${b.talvez.map((t) => `${t.tipo === "fixa" ? "a conta fixa" : "o previsto"} ${t.nome} (${brl(t.valor)})`).join(" ou ")}? Me diga que eu atualizo.`);
+    else linhas.push(`Não achei conta fixa nem gasto previsto de ${b.beneficiario}. Se for todo mês, me peça para cadastrar.`);
+  }
+  await entregar({ titulo: `Boleto novo: ${brl(b.valor)} · ${b.beneficiario}`, texto: linhas.join("\n"), url: "/#plano", tag: "boleto" });
 }
 
 /** lançamento do Nubank que chegou pela notificação do iPhone */

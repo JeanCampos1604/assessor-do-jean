@@ -51,6 +51,9 @@ export interface BoletoNubank {
   beneficiario: string;
   valor: number;
   fixa?: { id: number; nome: string; de: number; para: number; campo: "valor" | "valor_cheio" };
+  previstos?: { id: number; nome: string; de: number; para: number; data: string; mensal: boolean }[];
+  /** o nome não bateu com nada: conta fixa ou previsto de valor parecido (±10%), sem mexer */
+  talvez?: { tipo: "fixa" | "previsto"; nome: string; valor: number }[];
   repetido?: boolean;
 }
 
@@ -72,26 +75,56 @@ const palavras = (s: string) =>
   s.split("|").pop()!.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\bs\.?\s?a\b\.?/g, " ").replace(/[^a-z0-9 ]+/g, " ")
     .split(/\s+/).filter((p) => p.length >= 2 && !GENERICAS.has(p));
 
+const nomeLimpo = (s: string) => s.split("|").pop()!.trim();
+const parecido = (a: number, b: number) => Math.abs(a - b) <= b * 0.1;
+
 /**
- * Boleto novo de quem já é conta fixa: o valor da fixa passa a ser o do boleto (com desconto cadastrado,
- * o boleto traz o valor cheio). Sem fixa correspondente, só avisa.
+ * Boleto novo: confere sempre as contas fixas e os gastos previstos.
+ * - nome bate com uma fixa: o valor dela passa a ser o do boleto (com desconto cadastrado, o boleto traz o valor cheio);
+ * - nome bate com um previsto (mensal, ou com data de 40 dias atrás em diante): o valor dele passa a ser o do boleto;
+ * - nada bate pelo nome: aponta fixas e previstos de valor parecido, sem mexer (o dono confirma no chat).
  */
 export function boletoNovo(b: { beneficiario: string; valor: number }, chave: string): BoletoNubank {
   // a mesma notificação mandada duas vezes não avisa de novo
   const repetido = !db.prepare("INSERT OR IGNORE INTO push_enviados (chave) VALUES (?)").run(chave).changes;
   const doBoleto = new Set(palavras(b.beneficiario));
+  // casa quando as duas primeiras palavras do nome (ou a única) estão no nome do boleto
+  const casa = (nome: string) => {
+    const p = palavras(nome).slice(0, 2);
+    return p.length > 0 && p.every((w) => doBoleto.has(w));
+  };
+  const r: BoletoNubank = { ...b, repetido };
+
   const fixas = db.prepare("SELECT id, nome, valor, valor_cheio, dia_desconto FROM despesas_fixas WHERE ativa = 1").all() as
     { id: number; nome: string; valor: number; valor_cheio: number | null; dia_desconto: number | null }[];
-  // casa quando as duas primeiras palavras do nome da fixa (ou a única) estão no nome do boleto
-  const f = fixas.find((x) => {
-    const p = palavras(x.nome).slice(0, 2);
-    return p.length > 0 && p.every((w) => doBoleto.has(w));
-  });
-  if (!f) return { ...b, repetido };
-  const campo = f.dia_desconto && f.valor_cheio ? "valor_cheio" : "valor";
-  const de = campo === "valor_cheio" ? f.valor_cheio! : f.valor;
-  if (Math.abs(de - b.valor) >= 0.005) db.prepare(`UPDATE despesas_fixas SET ${campo} = ? WHERE id = ?`).run(b.valor, f.id);
-  return { ...b, repetido, fixa: { id: f.id, nome: f.nome.split("|").pop()!.trim(), de, para: b.valor, campo } };
+  const f = fixas.find((x) => casa(x.nome));
+  if (f) {
+    const campo = f.dia_desconto && f.valor_cheio ? "valor_cheio" : "valor";
+    const de = campo === "valor_cheio" ? f.valor_cheio! : f.valor;
+    if (Math.abs(de - b.valor) >= 0.005) db.prepare(`UPDATE despesas_fixas SET ${campo} = ? WHERE id = ?`).run(b.valor, f.id);
+    r.fixa = { id: f.id, nome: nomeLimpo(f.nome), de, para: b.valor, campo };
+  }
+
+  const previstos = db
+    .prepare("SELECT id, nome, valor, data, mensal FROM previstos WHERE ativo = 1 AND tipo = 'despesa' AND (mensal = 1 OR data >= date(?, '-40 day'))")
+    .all(agoraLocal().data) as { id: number; nome: string; valor: number; data: string; mensal: number }[];
+  const pNome = previstos.filter((p) => casa(p.nome));
+  if (pNome.length) {
+    const muda = db.prepare("UPDATE previstos SET valor = ? WHERE id = ?");
+    r.previstos = pNome.map((p) => {
+      if (Math.abs(p.valor - b.valor) >= 0.005) muda.run(b.valor, p.id);
+      return { id: p.id, nome: p.nome, de: p.valor, para: b.valor, data: p.data, mensal: !!p.mensal };
+    });
+  }
+
+  if (!r.fixa && !r.previstos) {
+    const talvez = [
+      ...fixas.filter((x) => parecido(x.dia_desconto && x.valor_cheio ? x.valor_cheio : x.valor, b.valor)).map((x) => ({ tipo: "fixa" as const, nome: nomeLimpo(x.nome), valor: x.valor })),
+      ...previstos.filter((p) => parecido(p.valor, b.valor)).map((p) => ({ tipo: "previsto" as const, nome: p.nome, valor: p.valor })),
+    ];
+    if (talvez.length) r.talvez = talvez.slice(0, 3);
+  }
+  return r;
 }
 
 /** contas do Nubank (ids da Pluggy), gravadas a cada sincronização */

@@ -244,10 +244,11 @@ export const ferramentas: Ferramenta[] = [
     name: "salvar_previsto",
     rotulo: "Anotou no calendário",
     escreve: true,
-    description: "Anota uma entrada esperada (13º, reembolso, venda), um gasto que a pessoa acha que vai ter (aniversário, presente, passeio) ou uma conta a pagar, com data. Preencha a categoria do gasto. Se disser que vai pagar no cartão, informe cartao (nome); sem isso conta como saída da conta. mensal=true repete todo mês.",
+    description: "Anota uma entrada esperada (13º, reembolso, venda), um gasto que a pessoa acha que vai ter (aniversário, presente, passeio) ou uma conta a pagar, com data. Preencha a categoria do gasto. Se disser que vai pagar no cartão, informe cartao (nome); sem isso conta como saída da conta. mensal=true repete todo mês. Para corrigir um que já existe (valor do boleto, data), mande o id dele (de listar_previstos) e só os campos que mudam; nunca crie outro igual.",
     input_schema: () => ({
       type: "object",
       properties: {
+        id: { type: "integer", minimum: 1 },
         tipo: { type: "string", enum: ["receita", "despesa"] },
         nome: { type: "string", maxLength: 80 },
         valor: { type: "number", exclusiveMinimum: 0, maximum: 1_000_000 },
@@ -256,9 +257,16 @@ export const ferramentas: Ferramenta[] = [
         categoria: categoria(),
         cartao: { type: "string", maxLength: 60 },
       },
-      required: ["tipo", "nome", "valor", "data"],
+      required: [],
     }),
     exec: (i) => caixa.salvarPrevisto(i),
+  },
+  {
+    name: "listar_previstos",
+    rotulo: "Viu os previstos",
+    description: "Entradas e gastos previstos ativos (com id), inclusive os que serão pagos no cartão. Use antes de corrigir um previsto.",
+    input_schema: () => ({ type: "object", properties: {} }),
+    exec: () => db.prepare("SELECT id, tipo, nome, valor, data, mensal, categoria, cartao FROM previstos WHERE ativo = 1 ORDER BY data").all(),
   },
   {
     name: "quanto_posso_gastar",
