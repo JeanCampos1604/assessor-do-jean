@@ -1,4 +1,4 @@
-# Meu Assessor
+# Assessor do Jean
 
 Assessor de finanças pessoais para uma pessoa só: um painel web que vira app no iPhone, mais uma conversa pelo WhatsApp.
 Ele junta os bancos (Open Finance pelo MeuPluggy), as carteiras do Caju e o que você anota, e responde em português:

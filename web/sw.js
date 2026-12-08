@@ -2,7 +2,7 @@
 self.addEventListener("push", (e) => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch {}
-  e.waitUntil(self.registration.showNotification(d.titulo || "Meu Assessor", {
+  e.waitUntil(self.registration.showNotification(d.titulo || "Assessor do Jean", {
     body: d.texto || "", tag: d.tag, icon: "/icone-180.png", badge: "/icone-180.png", data: { url: d.url || "/" },
   }));
 });

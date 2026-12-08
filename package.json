@@ -1,5 +1,5 @@
 {
-  "name": "meu-assessor-claude",
+  "name": "assessor-do-jean",
   "version": "0.2.0",
   "license": "MIT",
   "description": "Painel pessoal de finanças (Open Finance via MeuPluggy, Caju) com conversa e classificação pelo Claude Code (assinatura, sem chave de API).",

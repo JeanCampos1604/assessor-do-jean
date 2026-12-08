@@ -1,4 +1,4 @@
-# Meu Assessor (painel de finanças pessoais)
+# Assessor do Jean (painel de finanças pessoais)
 
 Painel web (também instalado no iPhone) → `src/painel.ts` (node:http) → SQLite / Pluggy / `claude -p`.
 
