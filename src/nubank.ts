@@ -47,6 +47,53 @@ export function lerNubank(titulo: string, texto: string): LidaNubank | null {
   return { tipo: receita ? "receita" : "despesa", valor, descricao, cartao };
 }
 
+export interface BoletoNubank {
+  beneficiario: string;
+  valor: number;
+  fixa?: { id: number; nome: string; de: number; para: number; campo: "valor" | "valor_cheio" };
+  repetido?: boolean;
+}
+
+/** "Você tem um novo boleto" (DDA): título "IMOBILIARIA BOM LAR LOCACAO LTDA - R$ 2.497,55". Não é gasto ainda. */
+export function lerBoletoNubank(titulo: string, texto: string): { beneficiario: string; valor: number } | null {
+  const t = `${titulo}. ${texto}`.replace(/\s+/g, " ").trim();
+  if (!/novo boleto/i.test(t)) return null;
+  const v = /R\$\s?([\d.]+,\d{2})/.exec(t);
+  if (!v) return null;
+  const valor = numero(v[1]);
+  const antes = /^(.+?)\s*[-–—:]\s*R\$/.exec(titulo.trim())?.[1] ?? /^(.+?)\s*[-–—:]\s*R\$/.exec(texto.trim())?.[1];
+  const beneficiario = limpar(antes ?? "");
+  return valor > 0 && beneficiario ? { beneficiario, valor } : null;
+}
+
+// palavras que identificam quem cobra, sem "Pagamento efetuado|", LTDA, S.A. etc.
+const GENERICAS = new Set(["ltda", "sa", "me", "eireli", "epp", "cia", "de", "da", "do", "das", "dos", "e"]);
+const palavras = (s: string) =>
+  s.split("|").pop()!.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\bs\.?\s?a\b\.?/g, " ").replace(/[^a-z0-9 ]+/g, " ")
+    .split(/\s+/).filter((p) => p.length >= 2 && !GENERICAS.has(p));
+
+/**
+ * Boleto novo de quem já é conta fixa: o valor da fixa passa a ser o do boleto (com desconto cadastrado,
+ * o boleto traz o valor cheio). Sem fixa correspondente, só avisa.
+ */
+export function boletoNovo(b: { beneficiario: string; valor: number }, chave: string): BoletoNubank {
+  // a mesma notificação mandada duas vezes não avisa de novo
+  const repetido = !db.prepare("INSERT OR IGNORE INTO push_enviados (chave) VALUES (?)").run(chave).changes;
+  const doBoleto = new Set(palavras(b.beneficiario));
+  const fixas = db.prepare("SELECT id, nome, valor, valor_cheio, dia_desconto FROM despesas_fixas WHERE ativa = 1").all() as
+    { id: number; nome: string; valor: number; valor_cheio: number | null; dia_desconto: number | null }[];
+  // casa quando as duas primeiras palavras do nome da fixa (ou a única) estão no nome do boleto
+  const f = fixas.find((x) => {
+    const p = palavras(x.nome).slice(0, 2);
+    return p.length > 0 && p.every((w) => doBoleto.has(w));
+  });
+  if (!f) return { ...b, repetido };
+  const campo = f.dia_desconto && f.valor_cheio ? "valor_cheio" : "valor";
+  const de = campo === "valor_cheio" ? f.valor_cheio! : f.valor;
+  if (Math.abs(de - b.valor) >= 0.005) db.prepare(`UPDATE despesas_fixas SET ${campo} = ? WHERE id = ?`).run(b.valor, f.id);
+  return { ...b, repetido, fixa: { id: f.id, nome: f.nome.split("|").pop()!.trim(), de, para: b.valor, campo } };
+}
+
 /** contas do Nubank (ids da Pluggy), gravadas a cada sincronização */
 function contasNubank() {
   let mapa: Record<string, string> = {};
@@ -76,6 +123,8 @@ function doBanco(tipo: string, valor: number, data: string, ids: string[]) {
 
 /** Atalho do iPhone: grava o lançamento na hora. Devolve o que foi lido, para o aviso. */
 export async function receberNotificacaoNubank(titulo: string, texto: string, dataBruta: string) {
+  const bol = lerBoletoNubank(titulo, texto);
+  if (bol) return { lancada: false as const, boleto: boletoNovo(bol, "boleto:" + createHash("sha256").update(`${titulo}|${texto}`).digest("hex").slice(0, 24)) };
   const l = lerNubank(titulo, texto);
   if (!l) {
     await appendFile(NAO_LIDAS, JSON.stringify({ quando: new Date().toISOString(), titulo, texto }) + "\n");

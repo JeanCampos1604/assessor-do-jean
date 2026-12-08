@@ -272,6 +272,12 @@ createServer(async (req, res) => {
       }
       const p = await corpo(req);
       const r = await receberNotificacaoNubank(String(p.titulo ?? ""), String(p.texto ?? ""), String(p.data ?? ""));
+      const b = "boleto" in r ? r.boleto : undefined;
+      if (b) {
+        log(`nubank: Atalho chegou · boleto novo${b.fixa ? ` · conta fixa ${b.fixa.id} de ${b.fixa.de} para ${b.fixa.para}` : " sem conta fixa"}${b.repetido ? " (repetido)" : ""}`);
+        await push.boletoChegou(b).catch(() => {});
+        return json(200, { lancada: false, boleto: true });
+      }
       log(`nubank: Atalho chegou · ${r.lancada ? "lançado" : "ja_no_banco" in r ? "já estava no banco" : "repetida" in r ? "repetido" : "não é gasto nem entrada"}`);
       if (r.lancada) await push.lancadoPeloCelular(r).catch(() => {});
       return json(200, { lancada: r.lancada });

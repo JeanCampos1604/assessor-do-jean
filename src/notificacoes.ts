@@ -12,6 +12,7 @@ import { agoraLocal, brl, log } from "./util.ts";
 import * as whats from "./whatsapp.ts";
 import { fechamentoDoMes, resumoFechamento, textoFechamento } from "./fechamento.ts";
 import { avisoNaConversa, mensagemDoAssessor } from "./chat.ts";
+import type { BoletoNubank } from "./nubank.ts";
 import * as agenda from "./agenda.ts";
 import { lembretesDeAnotacao } from "./anotacoes.ts";
 
@@ -147,6 +148,18 @@ const loja = (d: string) => d.split("|").pop()!.trim();
 export async function compraCaju(c: { valor: number; loja: string; conta: string; saldo: number }) {
   if (!temDestino()) return;
   await entregar({ titulo: `${brl(c.valor)} em ${c.loja}`, texto: `${c.conta}: sobram ${brl(c.saldo)}.`, url: "/#trans", tag: "caju" });
+}
+
+/** boleto novo no Nubank (DDA): conta fixa atualizada, ou o aviso de que não há uma */
+export async function boletoChegou(b: BoletoNubank) {
+  if (b.repetido || !temDestino()) return;
+  const f = b.fixa;
+  const texto = !f
+    ? `Não achei conta fixa de ${b.beneficiario}. Se for todo mês, me peça para cadastrar.`
+    : Math.abs(f.de - f.para) < 0.005
+      ? `Mesmo valor da conta fixa ${f.nome}.`
+      : `Atualizei a conta fixa ${f.nome}${f.campo === "valor_cheio" ? " (valor sem desconto)" : ""}: de ${brl(f.de)} para ${brl(f.para)}.`;
+  await entregar({ titulo: `Boleto novo: ${brl(b.valor)} · ${b.beneficiario}`, texto, url: "/#plano", tag: "boleto" });
 }
 
 /** lançamento do Nubank que chegou pela notificação do iPhone */
