@@ -24,6 +24,7 @@ import * as agenda from "./agenda.ts";
 import { receberNotificacaoNubank } from "./nubank.ts";
 import * as vinc from "./vinculos.ts";
 import * as notas from "./anotacoes.ts";
+import * as bolsos from "./bolsos.ts";
 
 const PORTA = Number(process.env.PAINEL_PORTA || 3333);
 // no Docker o processo precisa ouvir em 0.0.0.0; o compose publica a porta só em 127.0.0.1 do host
@@ -85,6 +86,7 @@ function dados(mes: string) {
     whatsapp: whats.estado(),
     agenda: agenda.estadoAgenda(),
     ligacoes: vinc.ligacoesDoMes(mes),
+    bolsos: bolsos.listarBolsos(),
     anotacoes: notas.listarAnotacoes({ feitas: true }),
     metas: (() => { try { return metas.estadoMetas(); } catch (e) { console.error("metas:", e); return null; } })(),
     rendaEstimada: Math.round(plano.rendaMedia() * 100) / 100,
@@ -150,6 +152,11 @@ const acoes: Record<string, (p: any) => unknown> = {
   "/api/reembolso/encontro": ({ id }) => vinc.encontroDeContas(id),
   "/api/reembolso/abater": (p) => vinc.abater(p),
   "/api/reembolso/desfazer": (p) => vinc.desfazerAbate(p),
+  "/api/previsto/gastos": (p) => vinc.gastosDoPrevisto(p),
+  "/api/bolso/abrir": (p) => bolsos.abrirBolso(p),
+  "/api/bolso/fechar": (p) => bolsos.fecharBolso(p),
+  "/api/bolso/reabrir": (p) => bolsos.reabrirBolso(p),
+  "/api/bolso/transferencia/cancelar": (p) => bolsos.cancelarTransferencia(p),
   "/api/previsto/opcoes": ({ id }) => vinc.previstosParaVincular(id),
   "/api/previsto/vincular": (p) => vinc.vincularPrevisto(p),
   "/api/previsto/desvincular": ({ id }) => vinc.desvincularPrevisto(id),

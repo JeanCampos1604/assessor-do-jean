@@ -7,6 +7,7 @@ import { has } from "./config.ts";
 import { categoriasFora } from "./categorias.ts";
 import { quantoPossoGastar } from "./planejamento.ts";
 import { avisos } from "./caixa.ts";
+import { avisosBolsos } from "./bolsos.ts";
 import { sincronizar } from "./pluggy.ts";
 import { agoraLocal, brl, log } from "./util.ts";
 import * as whats from "./whatsapp.ts";
@@ -220,7 +221,7 @@ export async function lancamentosNovos() {
 // ---------- avisos do calendário e do orçamento ----------
 async function avisosDoDia() {
   if (!temDestino() || !horaDeAvisar()) return;
-  const novos = avisos().filter((a) => !db.prepare("SELECT 1 FROM push_enviados WHERE chave = ?").get(a.chave));
+  const novos = [...avisos(), ...avisosBolsos()].filter((a) => !db.prepare("SELECT 1 FROM push_enviados WHERE chave = ?").get(a.chave));
   if (!novos.length) return;
   for (const a of novos) db.prepare("INSERT OR IGNORE INTO push_enviados (chave) VALUES (?)").run(a.chave);
   const titulo = (t: string) => t[0].toUpperCase() + t.slice(1);

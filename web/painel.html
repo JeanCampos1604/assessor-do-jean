@@ -854,6 +854,7 @@ body:not([data-aba=trans]) .mesbox{display:none}
         <div class="card" id="cardContas"><div class="card-cab"><h2>Saldo por conta</h2><span class="dir mut" id="contasTotal"></span></div><div id="saldos"></div></div>
         <div class="card" id="cardAcao" hidden><div class="card-cab"><h2>Precisa de você</h2></div><div id="inAcao"></div></div>
         <div class="card" id="cardProx"><div class="card-cab"><h2>Próximos pagamentos</h2><span class="dir mut" id="proxTot"></span></div><div id="inProx"></div></div>
+        <div class="card" id="cardBolsos" hidden><div class="card-cab"><h2>Dinheiro com destino</h2><span class="dir mut" id="bolsosTot"></span></div><div id="inBolsos"></div></div>
         <div class="card" id="cardCats"><div class="card-cab"><h2 id="catsTit">Categorias</h2><button class="dir link" data-ir="ajustes">Ajustar</button></div><div id="inCats"></div></div>
         <div class="card" id="cardCart" hidden><div class="card-cab"><h2>Cartões</h2></div><div id="inCart"></div></div>
       </div>
@@ -1222,7 +1223,7 @@ function explicarMeta(x){const m=D.metas,c=m.reserva.custo_mensal;
     x.prazo_nome&&x.tipo!=="investimento"?el("p",{class:"mut",style:"margin-top:8px",text:`Prazo: ${x.prazo_nome}.`+(x.previsao&&x.previsao!=="concluída"?` No ritmo deste mês, chega em ${x.previsao}.`:"")}):null,
     el("p",{class:"mut",style:"margin-top:8px",text:`Este mês: guardar ${brl(x.aplicar_este_mes)} aqui.`}),
     el("p",{class:"mut",style:"margin-top:12px",text:"A divisão é só no app: o dinheiro continua nas suas caixinhas. Aplicações do mês são divididas pelo plano; rendimento e resgate se espalham na mesma proporção."}))}
-const CARDS_INI=[["inLivre","Livre para gastar"],["cardParc","Parcelas"],["cardMetas","Metas"],["cardContas","Saldo por conta"],["cardAcao","Precisa de você"],["cardProx","Próximos pagamentos"],["cardCats","Categorias (sem plano)"],["cardCart","Cartões"]];
+const CARDS_INI=[["inLivre","Livre para gastar"],["cardParc","Parcelas"],["cardMetas","Metas"],["cardContas","Saldo por conta"],["cardAcao","Precisa de você"],["cardProx","Próximos pagamentos"],["cardBolsos","Dinheiro com destino"],["cardCats","Categorias (sem plano)"],["cardCart","Cartões"]];
 function ordemIni(){const padrao=CARDS_INI.map(c=>c[0]);let o=[];try{o=JSON.parse(localStorage.getItem("ordemInicio")||"[]")}catch{}
   o=o.filter(id=>padrao.includes(id));return[...o,...padrao.filter(id=>!o.includes(id))]}
 function aplicarOrdem(){const p=document.querySelector("#visao .pilha-in");for(const id of ordemIni())p.append($(id))}
@@ -1294,6 +1295,7 @@ function inicio(){
   troca($("inProx"),...(px.length?px.slice(0,5).map(evLinha):[el("p",{class:"mut",text:"Nada para pagar nos próximos 20 dias."})]),
     el("button",{class:"link",style:"margin-top:10px","data-ir":"plano"},"Abrir a agenda"));
 
+  desenharBolsos();
   // categorias: com plano, quanto resta; sem plano, para onde foi
   if(s){$("catsTit").textContent="Quanto resta por categoria";const cs=s.categorias;
     troca($("inCats"),...cs.slice(0,CATS_TODAS?99:5).map(c=>{const r=num(c.restante),cl=c.uso_pct>=100?"bad":c.uso_pct>=80?"warn":"";
@@ -2156,6 +2158,65 @@ function gerirCategorias(substituir){
 $("gerirCats").onclick=()=>gerirCategorias();
 // ---------- encontro de contas: uma entrada (reembolso, adiantamento) abatendo os gastos que ela paga ----------
 $("abrirEncontro").onclick=()=>encontroContas();
+// ---------- dinheiro com destino (bolsos): previsto de gasto ou entrada com destino, quanto sobra e o que fazer com a sobra ----------
+const diaSem=d=>["dom","seg","ter","qua","qui","sex","sáb"][new Date(d+"T12:00:00Z").getUTCDay()];
+function desenharBolsos(){
+  const B=D.bolsos||{bolsos:[],a_transferir:[]},l=B.bolsos,tr=B.a_transferir;
+  $("cardBolsos").hidden=!l.length&&!tr.length;if($("cardBolsos").hidden)return;
+  const sobraTot=l.filter(b=>!b.acabou).reduce((t,b)=>t+Math.max(b.sobra,0),0);
+  $("bolsosTot").textContent=sobraTot>0?`${brl(sobraTot)} livres`:"";
+  const linha=b=>{const pct=b.total>0?Math.min(b.gasto/b.total*100,100):0,cl=b.sobra<0?"bad":pct>=80?"warn":"";
+    const sub=b.acabou?(b.sobra>0?"acabou · toque para guardar ou devolver":"acabou · toque para fechar")
+      :b.por_dia?`${brl(b.por_dia)} por dia até ${diaSem(b.ate)} (${ddmm(b.ate)})`:b.ate?(b.tipo==="previsto"?`${b.qtd?b.qtd+(b.qtd===1?" gasto · ":" gastos · "):""}${diaSem(b.ate)} (${ddmm(b.ate)})`:`até ${ddmm(b.ate)}`):(b.qtd?`${b.qtd} ${b.qtd===1?"gasto":"gastos"}`:"sem gastos ainda");
+    return el("button",{class:"envc",onclick:()=>abrirBolso(b)},
+      el("div",{class:"l"},el("b",{text:b.nome}),el("span",{class:b.sobra<0?"neg":"",text:b.sobra<0?"passou "+brl(-b.sobra):(b.acabou?"sobraram ":"sobram ")+brl(b.sobra)},el("span",{class:"dia",text:sub}))),
+      el("div",{class:"trilho"},el("i",{class:cl,style:`width:${pct}%`})))};
+  troca($("inBolsos"),...l.map(linha),
+    ...tr.map(t=>el("div",{class:"envc",style:"display:flex;justify-content:space-between;gap:10px;align-items:center"},
+      el("span",{},el("b",{text:`Transferir ${brl(t.falta)}`}),el("span",{class:"mut",text:` para ${t.meta}`}),el("span",{class:"dia mut",style:"display:block;font-size:12px",text:"quando aparecer na caixinha, entra nessa meta"})),
+      el("button",{class:"btn ghost sm",type:"button",onclick:()=>tentar(async()=>{await api("/api/bolso/transferencia/cancelar",{id:t.id});await feito("Tirado da lista.")})},"Desistir"))))}
+function abrirBolso(b){
+  if(b.tipo==="entrada")return encontroContas(b.id);
+  return bolsoPrevisto(b)}
+async function bolsoPrevisto(b){
+  const corpo=el("div",{});
+  async function desenhar(){
+    const r=await api("/api/previsto/gastos",{previsto:b.id});const p=r.previsto;const sobra=Math.round((p.valor_previsto-p.gasto_ligado)*100)/100;
+    const bt=(txt,f,cls="btn ghost sm")=>el("button",{class:cls,type:"button",onclick:()=>tentar(f)},txt);
+    const lig=g=>el("div",{class:"enc-l"},el("div",{style:"min-width:0"},el("div",{class:"nm",text:g.descricao.split("|").pop().trim()}),el("div",{class:"mut",text:`${ddmm(g.data)} · ${cap(g.categoria)}`})),
+      el("div",{class:"acs"},el("span",{class:"vl",text:brl(g.valor_no_previsto)}),bt("Tirar",async()=>{await api("/api/previsto/desvincular",{id:g.id});cache.clear();carregar().catch(()=>{});await desenhar()})));
+    const cand=g=>el("div",{class:"enc-l"},el("div",{style:"min-width:0"},el("div",{class:"nm",text:g.descricao.split("|").pop().trim()}),el("div",{class:"mut",text:`${ddmm(g.data)} · ${cap(g.categoria)}`})),
+      el("div",{class:"acs"},el("span",{class:"vl",text:brl(g.valor)}),bt("Entra",async()=>{await api("/api/previsto/vincular",{tx:g.id,previsto:b.id,mes:p.mes});cache.clear();carregar().catch(()=>{});await desenhar()},"btn pri sm")));
+    troca(corpo,
+      el("div",{class:"enc-res"},el("div",{},el("div",{class:"mut",text:"Previsto"}),el("b",{text:brl(p.valor_previsto)})),
+        el("div",{},el("div",{class:"mut",text:"Gasto"}),el("b",{text:brl(p.gasto_ligado)})),
+        el("div",{},el("div",{class:"mut",text:sobra<0?"Passou":"Sobra"}),el("b",{text:brl(Math.abs(sobra))}))),
+      el("div",{class:"enc-barra"},el("i",{style:`width:${p.valor_previsto?Math.min(p.gasto_ligado/p.valor_previsto*100,100):0}%`})),
+      el("div",{},bt(sobra>0?"Fechar e dar destino à sobra":"Fechar",()=>fecharBolso({...b,sobra,gasto:p.gasto_ligado}),"btn pri sm")),
+      el("p",{class:"folha-sec",text:`Gastos dentro (${r.ligados.length})`}),
+      r.ligados.length?el("div",{},...r.ligados.map(lig)):el("p",{class:"mut",text:"Nenhum gasto ligado ainda."}),
+      el("p",{class:"folha-sec",text:"Podem ser dele (3 dias antes até 1 depois)"}),
+      r.candidatos.length?el("div",{},...r.candidatos.map(cand)):el("p",{class:"mut",text:"Nenhum gasto solto nessa época."}))}
+  folha(b.nome,corpo);await desenhar()}
+function fecharBolso(b){
+  const metas=(D.metas?.metas||[]);
+  const ir=async destino=>{const r=await api("/api/bolso/fechar",{ref:b.ref,destino});await feito(r.lembrete?`${b.nome} fechado. ${r.lembrete}`:`${b.nome} fechado: ${r.destino}.`)};
+  const bt=(txt,sub,f)=>el("button",{class:"enc-l",type:"button",style:"width:100%;text-align:left",onclick:()=>tentar(f)},el("div",{style:"min-width:0"},el("div",{class:"nm",text:txt}),sub&&el("div",{class:"mut",text:sub})),el("span",{class:"lt-seta","aria-hidden":"true",text:"›"}));
+  folha("Fechar "+b.nome,
+    el("p",{style:"margin-top:0"},b.sobra>0?`Sobraram ${brl(b.sobra)} de ${brl(b.total||b.gasto+b.sobra)}. Para onde vai a sobra?`:b.sobra<0?`Passou ${brl(-b.sobra)} do previsto.`:"Usou tudo."),
+    ...(b.sobra>0?[el("p",{class:"folha-sec",text:"Guardar"}),...metas.map(m=>bt(m.nome,m.falta!=null?`faltam ${brl(m.falta)}`:`tem ${brl(m.saldo)}`,()=>ir(m.id))),
+      el("p",{class:"mut",style:"margin:6px 0 0",text:"O app não move dinheiro: transfira o valor para a caixinha e ele entra nessa meta quando aparecer."})]:[]),
+    el("p",{class:"folha-sec",text:b.sobra>0?"Ou":""}),
+    bt(b.sobra>0?"Devolver para o mês":"Fechar",b.sobra>0?(b.tipo==="previsto"?"o que estava reservado volta para o livre para gastar":"a sobra fica na conta para o dia a dia"):null,()=>ir("mes")))}
+// no encontro: dar nome e prazo à entrada (vira "dinheiro com destino") e fechar quando acabar
+function acoesBolso(id,e){
+  const b=(D.bolsos?.bolsos||[]).find(x=>x.ref==="entrada:"+id);const box=el("div",{style:"display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 2px"});
+  const form=()=>{const nome=el("input",{class:"enc-busca",style:"margin:0;flex:2;min-width:150px",placeholder:"Para quê? (ex.: almoços da semana)",value:b?.nome&&b.nome!==e.descricao.split("|").pop().trim()?b.nome:""});
+    const ate=el("input",{class:"enc-busca",style:"margin:0;flex:1;min-width:130px",type:"date",value:b?.ate||"","aria-label":"Até quando"});
+    troca(box,nome,ate,el("button",{class:"btn pri sm",type:"button",onclick:()=>tentar(async()=>{await api("/api/bolso/abrir",{receita:id,nome:nome.value,ate:ate.value});cache.clear();await carregar();avisar("Separado: aparece no Início em Dinheiro com destino.");encontroContas(id)})},"Salvar"));nome.focus()};
+  troca(box,el("button",{class:"btn ghost sm",type:"button",onclick:form},b?.ate?`${b.nome} · até ${ddmm(b.ate)}`:"Dar nome e prazo"),
+    b&&el("button",{class:"btn ghost sm",type:"button",onclick:()=>fecharBolso({...b,sobra:e.sobra,gasto:e.usado,total:e.valor})},"Fechar"));
+  return box}
 async function encontroContas(id){
   if(!id){
     const l=await api("/api/reembolso/entradas",{});
@@ -2200,6 +2261,7 @@ async function encontroContas(id){
         el("div",{},el("div",{class:"mut",text:"Já abatido"}),el("b",{text:brl(e.usado)})),
         el("div",{},el("div",{class:"mut",text:e.sobra<0?"Passou":"Sobra"}),el("b",{text:brl(Math.abs(e.sobra))}))),
       el("div",{class:"enc-barra",role:"progressbar","aria-valuenow":String(Math.round(pct)),"aria-valuemin":"0","aria-valuemax":"100","aria-label":"Quanto da entrada já foi usado"},el("i",{style:`width:${pct}%`})),
+      acoesBolso(id,e),
       el("p",{class:"folha-sec",text:r.abatidos.length?`Abatidos (${r.abatidos.length})`:"Abatidos"}),
       r.abatidos.length?el("div",{},...r.abatidos.map(abatido)):el("p",{class:"mut",text:"Nenhum gasto ainda. Toque em Abater nos gastos abaixo."}),
       el("p",{class:"folha-sec",text:"Gastos que ela pode pagar"}),busca,marc,

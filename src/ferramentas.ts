@@ -14,6 +14,7 @@ import * as metas from "./metas.ts";
 import * as agenda from "./agenda.ts";
 import { pesquisar } from "./pesquisa.ts";
 import * as vinc from "./vinculos.ts";
+import * as bolsos from "./bolsos.ts";
 import * as notas from "./anotacoes.ts";
 
 type Schema = { type: "object"; properties: Record<string, any>; required?: string[] };
@@ -537,6 +538,39 @@ ferramentas.push(
       "Uma entrada que paga gastos (reembolso, adiantamento: 'recebi 500 para os almoços da semana'): quanto dela já abateu gastos (abatidos, com id, loja, data e valor), quanto sobra, e os gastos de 30 dias antes a 30 depois que ela ainda pode cobrir. Sem receita, lista as entradas dos últimos 60 dias com o que sobra de cada uma. Para abater, use ligar_reembolso (ou o valor exato com abater_valor).",
     input_schema: () => ({ type: "object", properties: { receita: id } }),
     exec: (i) => (i.receita ? vinc.encontroDeContas(i.receita) : { entradas: vinc.entradasParaEncontro() }),
+  },
+  {
+    name: "ver_bolsos",
+    rotulo: "Viu o dinheiro com destino",
+    description:
+      "Dinheiro com destino (bolsos): cada previsto de gasto (aniversário, viagem) e cada entrada com destino (R$ 500 para os almoços) com total, gasto, sobra, até quando, quanto dá por dia e se já acabou (acabou=true pede fechar). a_transferir = sobras mandadas para uma meta que ainda não foram aplicadas. Use para 'quanto posso gastar dos 500?', 'quanto sobrou do aniversário?'.",
+    input_schema: () => ({ type: "object", properties: {} }),
+    exec: () => bolsos.listarBolsos(),
+  },
+  {
+    name: "abrir_bolso",
+    rotulo: "Separou o dinheiro",
+    escreve: true,
+    description: "Transforma uma entrada (receita, id de listar_transacoes ou encontro_de_contas) em dinheiro com destino: nome ('Almoços da semana') e último dia (ate). Depois, ligar_reembolso põe os gastos dentro dela.",
+    input_schema: () => ({
+      type: "object",
+      properties: { receita: id, nome: { type: "string", maxLength: 60 }, ate: data },
+      required: ["receita"],
+    }),
+    exec: (i) => bolsos.abrirBolso(i),
+  },
+  {
+    name: "fechar_bolso",
+    rotulo: "Fechou o bolso",
+    escreve: true,
+    description:
+      "Fecha um bolso (ref de ver_bolsos) e dá destino à sobra: destino='mes' devolve para o mês, ou o id de uma meta (ver_metas) para guardar. SEMPRE pergunte ao usuário o destino antes; nunca escolha sozinho. Previsto fechado deixa de reservar o que faltava.",
+    input_schema: () => ({
+      type: "object",
+      properties: { ref: { type: "string", pattern: "^(previsto|entrada):[0-9]+$" }, destino: { description: "'mes' ou id da meta" } },
+      required: ["ref", "destino"],
+    }),
+    exec: (i) => bolsos.fecharBolso(i),
   },
   {
     name: "abater_valor",

@@ -15,6 +15,10 @@ CREATE TABLE IF NOT EXISTS metas (
   id INTEGER PRIMARY KEY, nome TEXT NOT NULL, tipo TEXT NOT NULL CHECK (tipo IN ('reserva','objetivo','investimento')),
   alvo REAL, prazo TEXT, ativa INTEGER NOT NULL DEFAULT 1, criada_em TEXT NOT NULL DEFAULT (datetime('now')));
 CREATE TABLE IF NOT EXISTS metas_cotas (meta_id INTEGER NOT NULL, origem TEXT NOT NULL, valor REAL NOT NULL, PRIMARY KEY (meta_id, origem));
+-- sobra de um bolso mandada para uma meta (bolsos.ts): a próxima aplicação vai primeiro para ela
+CREATE TABLE IF NOT EXISTS metas_destinos (
+  id INTEGER PRIMARY KEY, meta_id INTEGER NOT NULL, valor REAL NOT NULL, usado REAL NOT NULL DEFAULT 0,
+  origem TEXT NOT NULL, criado_em TEXT NOT NULL DEFAULT (datetime('now')));
 `);
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
@@ -100,10 +104,29 @@ function alocarAplicacoes(dist: Map<number, number>) {
   const soma = plano.reduce((s, [, v]) => s + v, 0);
   const inv = lista().find((m) => m.tipo === "investimento")!.id;
   const ins = db.prepare("INSERT OR REPLACE INTO metas_cotas (meta_id, origem, valor) VALUES (?, ?, ?)");
+  const ativas = new Set(lista().map((m) => m.id));
+  const pendentes = (db.prepare("SELECT id, meta_id, valor - usado falta FROM metas_destinos WHERE usado < valor - 0.005 ORDER BY id").all() as { id: number; meta_id: number; falta: number }[])
+    .filter((d) => ativas.has(d.meta_id));
+  const usar = db.prepare("UPDATE metas_destinos SET usado = usado + ? WHERE id = ?");
   for (const t of novas) {
     const origem = `tx:${t.mes}:${t.id}`;
-    if (!soma) ins.run(inv, origem, t.valor);
-    else for (const [id, v] of plano) ins.run(id, origem, r2((t.valor * v) / soma));
+    // primeiro as sobras com destino escolhido (bolso fechado: "guardar na reserva"); o resto segue o plano
+    const parte = new Map<number, number>();
+    let resto = t.valor;
+    for (const d of pendentes) {
+      if (resto <= 0.005) break;
+      const v = r2(Math.min(d.falta, resto));
+      if (v <= 0) continue;
+      parte.set(d.meta_id, r2((parte.get(d.meta_id) ?? 0) + v));
+      usar.run(v, d.id);
+      d.falta = r2(d.falta - v);
+      resto = r2(resto - v);
+    }
+    if (resto > 0.005) {
+      if (!soma) parte.set(inv, r2((parte.get(inv) ?? 0) + resto));
+      else for (const [id, v] of plano) parte.set(id, r2((parte.get(id) ?? 0) + (resto * v) / soma));
+    }
+    for (const [id, v] of parte) ins.run(id, origem, v);
   }
 }
 
