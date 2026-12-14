@@ -2,7 +2,7 @@
 // não no dia da compra. Também gera os avisos mostrados ao abrir o app.
 import { db, chaveDescricao, getParam } from "./db.ts";
 import { categoriaExiste, categoriasFora, PENDENTE } from "./categorias.ts";
-import { quantoPossoGastar, rendaMedia } from "./planejamento.ts";
+import { pagaPeloNome, quantoPossoGastar, rendaMedia } from "./planejamento.ts";
 import { parcelamentos } from "./parcelas.ts";
 import { agoraLocal, brl, somaDias } from "./util.ts";
 
@@ -327,20 +327,15 @@ export function calendario(mes: string) {
     .prepare("SELECT descricao, conta_id, valor FROM transacoes WHERE tipo = 'despesa' AND origem <> 'caju' AND data LIKE ?")
     .all(`${mes}-%`) as { descricao: string; conta_id: string | null; valor: number }[];
   const pagas = new Set(doMes.filter((t) => !idsCartao.has(t.conta_id ?? "")).map((t) => chaveDescricao(t.descricao)));
-  // o banco nem sempre descreve igual ("Pagamento efetuado|VERO S.A." num mês, "VERO S" no outro): vale também
-  // o nome de quem cobra (depois do "|") com valor parecido, de 80% a 150% da fixa (com multa e juros, paga mais)
-  const nucleo = (d: string) => chaveDescricao(d.split("|").pop()!).split(" ")[0] ?? "";
-  const pagaPeloNome = (f: { nome: string; valor: number }) => {
-    const n = nucleo(f.nome);
-    return n.length >= 3 && doMes.some((t) => !idsCartao.has(t.conta_id ?? "") && nucleo(t.descricao) === n && t.valor >= f.valor * 0.8 && t.valor <= f.valor * 1.5);
-  };
+  // o banco nem sempre descreve igual ("Pagamento efetuado|VERO S.A." num mês, "VERO S" no outro): vale o nome de quem cobra
+  const pagaFora = (f: { nome: string; valor: number }) => doMes.some((t) => !idsCartao.has(t.conta_id ?? "") && pagaPeloNome(f, t));
   const cobradas = new Set(doMes.filter((t) => idsCartao.has(t.conta_id ?? "")).map((t) => chaveDescricao(t.descricao)));
   for (const f of fixasAtivas()) {
     // no cartão o valor já está dentro da fatura; só vira lembrete se for boleto com desconto, que exige ação
     const cartao = noCartao.has(f.id);
     if (mes < mesDe(hoje) || (cartao && !f.dia_desconto)) continue;
     const ref = `fixa:${f.id}`;
-    const pago = pagoManual(ref, mes) || (!!f.chave && (cartao ? cobradas : pagas).has(f.chave)) || (!cartao && pagaPeloNome(f));
+    const pago = pagoManual(ref, mes) || (!!f.chave && (cartao ? cobradas : pagas).has(f.chave)) || (!cartao && pagaFora(f));
     const vence = f.dia ?? 28;
     const comDesconto = !!(f.dia_desconto && f.valor_cheio && f.valor_cheio > f.valor);
     const noPrazo = comDesconto && (pago || dataNoMes(mes, f.dia_desconto!) >= hoje);

@@ -1252,7 +1252,9 @@ function inicio(){
         el("span",{class:c.resta<0?"neg":""},c.resta<0?"passou "+brl(-c.resta):"tem "+brl(c.resta),
           // gasto de todo dia: o ritmo até o fim do mês, discreto embaixo do valor
           DIARIOS.includes(c.categoria)&&c.resta>0?el("small",{class:"dia",text:brl(c.resta/v.dias_restantes)+"/dia"}):null)),
-      el("div",{class:"trilho"},el("i",{class:c.uso_pct>=100?"bad":c.uso_pct>=80?"warn":"",style:`width:${Math.min(c.uso_pct,100)}%`})));
+      el("div",{class:"trilho"},el("i",{class:c.uso_pct>=100?"bad":c.uso_pct>=80?"warn":"",style:`width:${Math.min(c.uso_pct,100)}%`})),
+      // o limite é só o variável; a categoria também paga as contas fixas dela (moradia: aluguel, internet)
+      c.fixas?el("small",{class:"mut",style:"display:block;margin-top:4px",text:fixasTxt(c)}):null);
     troca($("inLivre"),
       el("button",{class:"livre-bt",onclick:explicarEnvelopes},
         el("small",{class:"livre-rot",text:l>=0?"Livre para gastar este mês":"Passou do que dá para gastar"}),
@@ -1400,7 +1402,7 @@ function explicarEnvelopes(){const v=D.envelopes,e=v.entradas,g=v.guardar,sd=v.s
     {rot:sd>=0?"Sobra: vai para guardar":"Falta no mês",v:Math.abs(sd),cor:sd<0?"bad":"good"},
     sd>=0?"O que sobra sem função entra no Guardado. Se quiser gastar parte, aumente um envelope.":"Com o que entra, o plano não fecha. A falta já sai do Livre.",
     sec("O que ainda dá para gastar"),
-    ...[...v.categorias].sort((a,b)=>b.limite-a.limite).map(c=>el("button",{class:"ex-l",onclick:()=>explicarCategoria(c.categoria)},el("span"),el("span",{class:"ex-r"},cap(c.categoria),el("small",{text:`gastou ${brl(c.gasto)} de ${brl(c.limite)}`+(c.previsto?` · ${brl(c.previsto)} reservado`:"")})),
+    ...[...v.categorias].sort((a,b)=>b.limite-a.limite).map(c=>el("button",{class:"ex-l",onclick:()=>explicarCategoria(c.categoria)},el("span"),el("span",{class:"ex-r"},cap(c.categoria),el("small",{text:`gastou ${brl(c.gasto)} de ${brl(c.limite)}`+(c.previsto?` · ${brl(c.previsto)} reservado`:"")+(c.fixas?` · ${fixasTxt(c)}`:"")})),
       el("b",{class:"ex-v",style:c.resta<0?"color:var(--bad)":"",text:c.resta<0?"−"+brl(-c.resta):brl(c.resta)}),el("span",{class:"lt-seta",text:"›"}))),
     sd<0?el("div",{class:"ex-l"},el("span",{class:"ex-s",text:"−"}),el("span",{class:"ex-r",text:"Falta no mês"}),el("b",{class:"ex-v",text:brl(-sd)}),el("span")):null,
     el("div",{class:"ex-l ex-res"},el("span",{class:"ex-s",text:"="}),el("span",{class:"ex-r",text:"Livre"}),el("b",{class:"ex-v",style:`color:var(--${v.livre<0?"bad":"good"})`},dinheiro(Math.abs(v.livre))),el("span")))}
@@ -1471,6 +1473,7 @@ function explicarFixas(){
 // quanto do ritmo diário o Caju cobre e quanto sai em dinheiro
 function cajuDia(cat,r,dias){const cj=D.envelopes?.categorias.find(x=>x.categoria===cat)?.caju;
   return cj?` Desse valor, ${brl(Math.min(cj,r)/dias)} por dia sai do Caju e ${brl(Math.max(r-cj,0)/dias)} do dinheiro.`:""}
+const fixasTxt=c=>`contas fixas ${brl(c.fixas)}${c.fixas_pagas?` (pago ${brl(c.fixas_pagas)})`:""} + dia a dia ${brl(c.limite)} = ${brl(c.fixas+c.limite)} no mês`;
 function explicarCategoria(cat){const s=sit(),c=s?.categorias.find(x=>x.categoria===cat),semLim=s?.gastos_sem_limite?.find(x=>x.categoria===cat);
   const l=c||semLim?txDe((c||semLim).ids||[]):D.transacoes.filter(t=>noGasto(t)&&t.categoria===cat).sort((a,b)=>b.data.localeCompare(a.data));
   const g=somaLiq(l),dev=l.filter(devolve).length,botoes=el("div",{class:"ex-botoes"},el("button",{class:"btn sm",onclick:()=>{fecharFolha();setTimeout(()=>verCategoria(cat),60)}},"Ver em Gastos"),
@@ -1478,7 +1481,7 @@ function explicarCategoria(cat){const s=sit(),c=s?.categorias.find(x=>x.categori
   if(c){const r=num(c.restante);
     const pvc=(s.previstos||[]).filter(p=>p.categoria===cat);
     explicar(cap(cat),[{rot:"Limite do mês",v:num(c.limite)},...(pvc.length?[{s:"−",rot:"Previsto",sub:pvc.map(p=>p.nome).join(", "),v:c.previsto_num,f:listaPrevistos}]:[]),{s:"−",rot:"Gasto",sub:`${l.length-dev} ${l.length-dev===1?"compra":"compras"}`+(dev?` − ${dev} ${dev===1?"estorno":"estornos"}`:""),v:g}],
-      {rot:r>=0?"Resta":"Passou",v:Math.abs(r),cor:r<0?"bad":"good"},r>0?`Dá ${c.por_dia} por dia até o fim do mês.`+cajuDia(cat,r,s.dias_restantes):"",botoes,sec("Lançamentos"),listaTx(l))}
+      {rot:r>=0?"Resta":"Passou",v:Math.abs(r),cor:r<0?"bad":"good"},(r>0?`Dá ${c.por_dia} por dia até o fim do mês.`+cajuDia(cat,r,s.dias_restantes):"")+(c.fixas_num?` O limite é só o dia a dia: ${cap(cat).toLowerCase()} também tem ${brl(c.fixas_num)} de contas fixas${c.fixas_pagas_num?` (${brl(c.fixas_pagas_num)} já pagos)`:""}, separados à parte. No mês, ${brl(c.fixas_num+c.limite_num)}.`:""),botoes,sec("Lançamentos"),listaTx(l))}
   else explicar(cap(cat),[{rot:"Gasto no mês",sub:`${l.length} lançamentos · sem limite definido`,v:g}],null,"",botoes,sec("Lançamentos"),listaTx(l))}
 
 function explicarMes(p,cartao){

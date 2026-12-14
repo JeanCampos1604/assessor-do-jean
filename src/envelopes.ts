@@ -91,6 +91,8 @@ export function envelopesDoMes() {
       uso_pct: c.uso_pct,
       caju: cajuCat[c.categoria] ?? null,
       ids: c.ids,
+      fixas: c.fixas_num,
+      fixas_pagas: c.fixas_pagas_num,
     })),
   };
 }

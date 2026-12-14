@@ -54,20 +54,37 @@ export function chavesFixas(): Set<string> {
   );
 }
 
+// o banco nem sempre descreve igual ("Pagamento efetuado|VERO S.A." num mês, "VERO S" na notificação): vale também
+// o nome de quem cobra (depois do "|") com valor parecido, de 80% a 150% da fixa (com multa e juros, paga mais)
+const nucleo = (d: string) => chaveDescricao(d.split("|").pop()!).split(" ")[0] ?? "";
+export function pagaPeloNome(f: { nome: string; valor: number }, t: { descricao: string; valor: number }) {
+  const n = nucleo(f.nome);
+  return n.length >= 3 && nucleo(t.descricao) === n && t.valor >= f.valor * 0.8 && t.valor <= f.valor * 1.5;
+}
+
+/** O lançamento é o pagamento de uma conta fixa? Pela chave da descrição ou, fora do cartão, pelo nome de quem cobra. */
+export function ehPagamentoDeFixa<F extends { nome: string; valor: number; chave: string | null }>(t: { descricao: string; valor: number; cartao?: boolean }, fixas: F[]): F | undefined {
+  const k = chaveDescricao(t.descricao);
+  return fixas.find((f) => f.chave === k) ?? (t.cartao ? undefined : fixas.find((f) => pagaPeloNome(f, t)));
+}
+
+const fixasAtivas = () =>
+  db.prepare("SELECT nome, valor, chave, categoria FROM despesas_fixas WHERE ativa = 1").all() as { nome: string; valor: number; chave: string | null; categoria: string }[];
+
 export function listarFixas() {
   const fixas = db
     .prepare("SELECT id, nome, valor, categoria, dia, chave, dia_desconto, valor_cheio FROM despesas_fixas WHERE ativa = 1 ORDER BY dia")
     .all() as { id: number; nome: string; valor: number; categoria: string; dia: number | null; chave: string | null; dia_desconto: number | null; valor_cheio: number | null }[];
   const { inicio, fim } = mesAtual();
   const doMes = db
-    .prepare("SELECT descricao FROM transacoes WHERE origem <> 'caju' AND tipo = 'despesa' AND data BETWEEN ? AND ?")
-    .all(inicio, fim) as { descricao: string }[];
+    .prepare("SELECT t.descricao, t.valor, coalesce(c.tipo = 'CREDIT', 0) cartao FROM transacoes t LEFT JOIN contas c ON c.id = t.conta_id WHERE t.origem <> 'caju' AND t.tipo = 'despesa' AND t.data BETWEEN ? AND ?")
+    .all(inicio, fim) as { descricao: string; valor: number; cartao: number }[];
   const pagasChaves = new Set(doMes.map((t) => chaveDescricao(t.descricao)));
   const total = fixas.reduce((s, f) => s + f.valor, 0);
   return {
     total: brl(total),
     total_num: total,
-    itens: fixas.map((f) => ({ ...f, pago_este_mes: f.chave ? pagasChaves.has(f.chave) : null })),
+    itens: fixas.map((f) => ({ ...f, pago_este_mes: (f.chave ? pagasChaves.has(f.chave) : false) || doMes.some((t) => !t.cartao && pagaPeloNome(f, t)) })),
   };
 }
 
@@ -175,19 +192,19 @@ function catsDeGasto() {
 function variavelMedio(): Map<string, number> {
   const meses = mesesFechados(3);
   const FORA_DO_CONSUMO = foraDoConsumo();
-  const fixas = chavesFixas();
+  const fixas = fixasAtivas();
   const tx = db
     .prepare(
-      `SELECT descricao, valor, categoria, tipo FROM transacoes
+      `SELECT descricao, valor, categoria, tipo, coalesce((SELECT c.tipo = 'CREDIT' FROM contas c WHERE c.id = transacoes.conta_id), 0) cartao FROM transacoes
        WHERE tipo IN ('despesa', 'receita') AND data BETWEEN ? AND ? AND categoria NOT IN (${FORA_DO_CONSUMO.map(() => "?").join(",")})`,
     )
-    .all(meses[0].inicio, meses[2].fim, ...FORA_DO_CONSUMO) as { descricao: string; valor: number; categoria: string; tipo: string }[];
+    .all(meses[0].inicio, meses[2].fim, ...FORA_DO_CONSUMO) as { descricao: string; valor: number; categoria: string; tipo: string; cartao: number }[];
   const soma = new Map<string, number>();
   const deGasto = catsDeGasto();
   const parcela = /\b\d{1,2}\s*\/\s*\d{1,2}\s*$|\bparc/i;
   for (const t of tx) {
     if (t.tipo === "receita" && !deGasto.has(t.categoria)) continue;
-    if (fixas.has(chaveDescricao(t.descricao)) || parcela.test(t.descricao)) continue;
+    if (ehPagamentoDeFixa({ descricao: t.descricao, valor: t.valor, cartao: !!t.cartao }, fixas) || parcela.test(t.descricao)) continue;
     soma.set(t.categoria, (soma.get(t.categoria) ?? 0) + (t.tipo === "receita" ? -t.valor : t.valor));
   }
   for (const [k, v] of soma) soma.set(k, v / 3);
@@ -282,13 +299,13 @@ export function gerarPlano(p: { renda?: number; caju?: number; meta_poupanca?: n
 export function quantoPossoGastar(categoria?: string, mesRef?: string) {
   const { inicio, fim, dia, diasNoMes } = mesRef && mesRef !== mesAtual().inicio.slice(0, 7) ? mesFechado(mesRef) : mesAtual();
   const diasRestantes = diasNoMes - dia + 1;
-  const fixas = chavesFixas();
+  const fixas = fixasAtivas();
   const orc = db.prepare("SELECT categoria, valor_mensal FROM orcamentos").all() as { categoria: string; valor_mensal: number }[];
   if (!orc.length) return { erro: "Ainda não há plano. Gere com gerar_plano (aplicar=true)." };
 
   const tx = db
-    .prepare(`SELECT id, descricao, valor, categoria, tipo, max(coalesce(reembolso, 0), coalesce((SELECT sum(rp.valor) FROM reembolso_partes rp JOIN transacoes e ON e.id = rp.receita_id WHERE rp.despesa_id = transacoes.id), 0)) reembolso, reembolso_de FROM transacoes WHERE tipo IN ('despesa', 'receita') AND data BETWEEN ? AND ?`)
-    .all(inicio, fim) as { id: number; descricao: string; valor: number; categoria: string; tipo: string; reembolso: number | null; reembolso_de: number | null }[];
+    .prepare(`SELECT id, descricao, valor, categoria, tipo, max(coalesce(reembolso, 0), coalesce((SELECT sum(rp.valor) FROM reembolso_partes rp JOIN transacoes e ON e.id = rp.receita_id WHERE rp.despesa_id = transacoes.id), 0)) reembolso, reembolso_de, coalesce((SELECT c.tipo = 'CREDIT' FROM contas c WHERE c.id = transacoes.conta_id), 0) cartao FROM transacoes WHERE tipo IN ('despesa', 'receita') AND data BETWEEN ? AND ?`)
+    .all(inicio, fim) as { id: number; descricao: string; valor: number; categoria: string; tipo: string; reembolso: number | null; reembolso_de: number | null; cartao: number }[];
   const gasto = new Map<string, number>();
   // ids dos lançamentos que entraram na conta, para o painel mostrar o que compõe cada número
   const ids = new Map<string, number[]>();
@@ -296,8 +313,15 @@ export function quantoPossoGastar(categoria?: string, mesRef?: string) {
   const deGasto = catsDeGasto();
   // parcela de compra antiga é compromisso com data para acabar, não gasto novo do envelope
   const parcelas = idsDeParcelas(inicio.slice(0, 7));
+  const fixaPaga = new Map<string, number>();
+  const fixaDoMes = new Map<string, number>();
+  for (const f of fixas) fixaDoMes.set(f.categoria, (fixaDoMes.get(f.categoria) ?? 0) + f.valor);
   for (const t of tx) {
-    if (FORA_DO_CONSUMO.includes(t.categoria) || fixas.has(chaveDescricao(t.descricao)) || parcelas.has(t.id)) continue;
+    // conta fixa já está no total das fixas: aqui contaria duas vezes (inclusive quando a notificação a descreve diferente)
+    const deFixa = t.tipo === "despesa" ? ehPagamentoDeFixa({ descricao: t.descricao, valor: t.valor, cartao: !!t.cartao }, fixas) : fixas.find((f) => f.chave === chaveDescricao(t.descricao));
+    // o que já saiu das contas fixas fica na categoria da fixa (moradia: aluguel com água e luz, internet)
+    if (deFixa && t.tipo === "despesa") fixaPaga.set(deFixa.categoria, (fixaPaga.get(deFixa.categoria) ?? 0) + t.valor);
+    if (FORA_DO_CONSUMO.includes(t.categoria) || deFixa || parcelas.has(t.id)) continue;
     // estorno de compra abate o gasto da própria categoria; reembolso já foi descontado no gasto que ele devolve
     if (t.tipo === "receita" && (!deGasto.has(t.categoria) || t.reembolso_de != null)) continue;
     // gasto que vai ser reembolsado (marcado ou já coberto no encontro de contas): só a parte que fica com você conta
@@ -335,6 +359,9 @@ export function quantoPossoGastar(categoria?: string, mesRef?: string) {
         por_dia: brl(Math.max(restante, 0) / diasRestantes),
         uso_pct: Math.round((g / o.valor_mensal) * 100),
         ids: ids.get(o.categoria) ?? [],
+        // contas fixas da categoria (fora do limite do dia a dia, que é só o variável): o custo real dela no mês
+        fixas_num: Math.round((fixaDoMes.get(o.categoria) ?? 0) * 100) / 100,
+        fixas_pagas_num: Math.round((fixaPaga.get(o.categoria) ?? 0) * 100) / 100,
       };
     })
     .sort((a, b) => b.uso_pct - a.uso_pct);
