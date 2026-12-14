@@ -2,7 +2,7 @@
 // distribuído por categoria com base no seu histórico dos últimos meses.
 import { db, chaveDescricao, getParam, setParam } from "./db.ts";
 import { agoraLocal, brl } from "./util.ts";
-import { categoriasFora, PENDENTE } from "./categorias.ts";
+import { categoriaExiste, categoriasFora, PENDENTE } from "./categorias.ts";
 import { previstosDoMes } from "./caixa.ts";
 import { idsDeParcelas } from "./parcelas.ts";
 
@@ -237,8 +237,8 @@ export function gerarPlano(p: { renda?: number; caju?: number; meta_poupanca?: n
       .filter((c) => c.limite > 0)
       .sort((a, b) => b.limite - a.limite);
   } else {
-    const base: [string, number][] = [["mercado", 0.3], ["alimentação", 0.2], ["transporte", 0.15], ["lazer", 0.15], ["compras", 0.1], ["outros", 0.1]];
-    categorias = base.map(([categoria, pct]) => ({ categoria, media_3m: 0, limite: arred(Math.max(livre, 0) * pct) }));
+    const base: [string, number][] = [["alimentação", 0.5], ["transporte", 0.15], ["lazer", 0.15], ["compras", 0.1], ["outros", 0.1]];
+    categorias = base.filter(([c]) => categoriaExiste(c)).map(([categoria, pct]) => ({ categoria, media_3m: 0, limite: arred(Math.max(livre, 0) * pct) }));
   }
   // parcelas de compras antigas não entram nos limites: são descontadas à parte (envelopes.ts)
   const totalLimites = categorias.reduce((s, c) => s + c.limite, 0);
@@ -287,7 +287,7 @@ export function quantoPossoGastar(categoria?: string, mesRef?: string) {
   if (!orc.length) return { erro: "Ainda não há plano. Gere com gerar_plano (aplicar=true)." };
 
   const tx = db
-    .prepare(`SELECT id, descricao, valor, categoria, tipo, reembolso, reembolso_de FROM transacoes WHERE tipo IN ('despesa', 'receita') AND data BETWEEN ? AND ?`)
+    .prepare(`SELECT id, descricao, valor, categoria, tipo, max(coalesce(reembolso, 0), coalesce((SELECT sum(rp.valor) FROM reembolso_partes rp JOIN transacoes e ON e.id = rp.receita_id WHERE rp.despesa_id = transacoes.id), 0)) reembolso, reembolso_de FROM transacoes WHERE tipo IN ('despesa', 'receita') AND data BETWEEN ? AND ?`)
     .all(inicio, fim) as { id: number; descricao: string; valor: number; categoria: string; tipo: string; reembolso: number | null; reembolso_de: number | null }[];
   const gasto = new Map<string, number>();
   // ids dos lançamentos que entraram na conta, para o painel mostrar o que compõe cada número
@@ -300,7 +300,7 @@ export function quantoPossoGastar(categoria?: string, mesRef?: string) {
     if (FORA_DO_CONSUMO.includes(t.categoria) || fixas.has(chaveDescricao(t.descricao)) || parcelas.has(t.id)) continue;
     // estorno de compra abate o gasto da própria categoria; reembolso já foi descontado no gasto que ele devolve
     if (t.tipo === "receita" && (!deGasto.has(t.categoria) || t.reembolso_de != null)) continue;
-    // gasto que vai ser reembolsado: só a parte que fica com você conta
+    // gasto que vai ser reembolsado (marcado ou já coberto no encontro de contas): só a parte que fica com você conta
     const meu = t.tipo === "despesa" ? Math.max(t.valor - (t.reembolso ?? 0), 0) : t.valor;
     if (t.tipo === "despesa" && meu === 0) continue;
     gasto.set(t.categoria, (gasto.get(t.categoria) ?? 0) + (t.tipo === "receita" ? -t.valor : meu));

@@ -536,6 +536,18 @@ body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
 .cat-l .painel{grid-column:1/4;display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:14px;background:var(--surface-3);margin-top:6px}
 .cat-l .painel .linha{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .cat-l input{height:40px;border-radius:10px;border:1px solid var(--ac);background:var(--fundo-op);padding:0 10px;outline:0;font-weight:600;flex:1;min-width:140px}
+.enc-res{display:flex;gap:16px;flex-wrap:wrap;align-items:baseline;margin:2px 0 8px}
+.enc-res b{font:650 20px/1.2 var(--font-d);letter-spacing:-.01em}
+.enc-barra{height:8px;border-radius:99px;background:var(--surface-3);overflow:hidden;margin-bottom:6px}
+.enc-barra i{display:block;height:100%;background:var(--ac);border-radius:99px;transition:width .25s}
+.enc-l{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;align-items:center;padding:9px 0;border-top:1px solid var(--bd)}
+.enc-l:first-child{border-top:0}
+.enc-l .nm{font-weight:600;overflow-wrap:anywhere;font-size:14px}
+.enc-l .acs{display:flex;gap:6px;align-items:center}
+.enc-l .vl{font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap}
+.enc-l .painel{grid-column:1/3;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px;border-radius:12px;background:var(--surface-3);margin-top:6px}
+.enc-l input{height:40px;border-radius:10px;border:1px solid var(--ac);background:var(--fundo-op);padding:0 10px;outline:0;font-weight:600;width:120px}
+.enc-busca{width:100%;height:40px;border-radius:12px;border:1px solid var(--bd-2);background:var(--fundo-op);padding:0 12px;outline:0;margin-bottom:6px}
 .cat-l select{height:40px;border-radius:10px;border:1px solid var(--bd-2);background:var(--fundo-op);padding:0 10px;flex:1;min-width:140px}
 .cadeado{font-size:11.5px;color:var(--mut);display:inline-flex;gap:4px;align-items:center}
 .btn.perigo-forte{background:var(--bad);color:#fff;border-color:transparent;box-shadow:none}
@@ -862,6 +874,7 @@ body:not([data-aba=trans]) .mesbox{display:none}
         </div>
         <label class="check"><input type="checkbox" id="soPend">Só pendentes</label>
         <button class="btn sm ghost" id="gerirCats" style="margin-left:auto"><svg class="i" viewBox="0 0 24 24"><path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><path d="M7.5 7.5h.01"/></svg>Categorias</button>
+        <button class="btn sm ghost" id="abrirEncontro" title="Ligar uma entrada (reembolso, adiantamento) aos gastos que ela paga"><svg class="i" viewBox="0 0 24 24"><path d="M7 7h11l-3-3M17 17H6l3 3"/></svg>Encontro de contas</button>
       </div>
       <div class="resumo" id="resumoTrans"></div>
       <div id="tab"></div>
@@ -1890,24 +1903,24 @@ const naoClaro=t=>t.tipo==="despesa"&&!REVISADOS.has(t.id)&&(INCERTAS.includes(t
 // palavras-chave -> categoria (sugestão; o servidor aprende a regra quando você escolhe)
 const PISTAS=[[/uber|99 ?(app|pop|taxi)|cabify|posto|combust|shell|ipiranga|petrobras|estacion|sem parar|veloe|metro|onibus|bilhete/,"transporte"],
   [/ifood|rappi|restaur|lanch|pizz|burger|padaria|cafe|bar |acai|sorvet|delivery/,"alimentação"],
-  [/mercado|supermerc|atacad|assai|carrefour|hortifr|sacolao|acougue/,"mercado"],
+  [/mercado|supermerc|atacad|assai|carrefour|hortifr|sacolao|acougue/,"alimentação"],
   [/farmac|drogar|droga |raia|pacheco|clinica|hospital|laborat|odonto|medic|unimed/,"saúde"],
   [/netflix|spotify|disney|prime|youtube|hbo|max |apple|google|icloud|deezer|globoplay|assinatura/,"assinaturas"],
   [/pet|racao|veterin|cobasi|petz/,"pets"],[/aluguel|condominio|imobili/,"moradia"],
-  [/luz|energia|enel|cemig|copel|sabesp|agua|gas |internet|vivo|claro|tim |oi |net /,"contas da casa"],
+  [/luz|energia|enel|cemig|copel|sabesp|agua|gas |internet|vivo|claro|tim |oi |net /,"moradia"],
   [/escola|faculd|curso|udemy|livrar|alura/,"educação"],[/cinema|ingresso|show|teatro|steam|playstation|xbox|viagem|hotel|airbnb/,"lazer"],
-  [/salao|barbear|cabelo|estetic|manicure|perfum|boticario|natura/,"cuidados pessoais"],
+  [/salao|barbear|cabelo|estetic|manicure|perfum|boticario|natura/,"saúde"],
   [/amazon|mercadolivre|mercado livre|shopee|aliexpress|magalu|americanas|shein|loja/,"compras"],
-  [/iof|imposto|ipva|iptu|tarifa|anuidade|juros|multa|darf/,"taxas e impostos"],[/doacao|vaquinha|presente/,"presentes e doações"]];
+  [/iof|imposto|ipva|iptu|tarifa|anuidade|juros|multa|darf/,"outros"],[/doacao|vaquinha|presente/,"outros"]];
 function sugestoes(t){
   const pts=new Map(),add=(c,v)=>{if(!D.cats.includes(c)||c==="pagamento de fatura"||D.grupo[c]==="receita")return;pts.set(c,(pts.get(c)||0)+v)};
   const d=norm(t.descricao);for(const[re,c]of PISTAS)if(re.test(d))add(c,6);
   const w=chave(t.descricao).split(" ").find(x=>x.length>2&&!GENERICAS.has(x));
   if(w)for(const o of[...D.transacoes,...(ANT?ANT.transacoes:[])])if(o.id!==t.id&&!INCERTAS.includes(o.categoria)&&chave(o.descricao).split(" ").includes(w))add(o.categoria,2);
-  if(/\bpix\b|transf|\bted\b|\bdoc\b/.test(d)){add("presentes e doações",1.5);add("moradia",1.2);add("alimentação",1.1)}
+  if(/\bpix\b|transf|\bted\b|\bdoc\b/.test(d)){add("outros",1.5);add("moradia",1.2);add("alimentação",1.1)}
   const g={};for(const o of consumoDe(D))if(o.tipo==="despesa"&&!INCERTAS.includes(o.categoria))g[o.categoria]=(g[o.categoria]||0)+o.valor;
   Object.entries(g).sort((a,b)=>b[1]-a[1]).slice(0,6).forEach(([c],i)=>add(c,1-i*.1));
-  ["alimentação","mercado","transporte","compras","lazer","contas da casa"].forEach((c,i)=>add(c,.3-i*.03));
+  ["alimentação","transporte","compras","lazer","moradia","saúde"].forEach((c,i)=>add(c,.3-i*.03));
   pts.delete(t.categoria);
   return[...pts.entries()].sort((a,b)=>b[1]-a[1]).slice(0,5).map(x=>x[0]);
 }
@@ -2053,12 +2066,14 @@ function secaoLigacoes(t){
   const box=el("div",{style:"margin-top:18px"});
   const bt=(txt,f,cls="btn ghost sm")=>el("button",{class:cls,type:"button",style:"margin:4px 6px 0 0",onclick:()=>tentar(f)},txt);
   if(t.tipo==="receita"){
-    if(t.reembolso_de){const r=(D.ligacoes?.reembolsos||[]).find(x=>x.id===t.id);
-      troca(box,el("p",{class:"folha-sec",text:"Reembolso"}),el("p",{class:"mut",text:`Devolução de "${r?.descricao||"um gasto"}": não conta como renda.`}),
-        bt("Não é reembolso",async()=>{await api("/api/reembolso/desligar",{id:t.id});await feito("Desligado.")}));return box}
-    const pend=D.ligacoes?.pendentes||[];if(!pend.length)return null;
-    troca(box,el("p",{class:"folha-sec",text:"É a devolução de um gasto?"}),
-      ...pend.slice(0,6).map(g=>bt(`${g.descricao} · ${brl(g.reembolso)}`,async()=>{await api("/api/reembolso/ligar",{receita:t.id,despesa:g.id});await feito("Ligado: essa entrada não conta como renda.")})));
+    const enc=bt("Encontro de contas",()=>encontroContas(t.id),"btn pri sm");
+    if(t.reembolso_de){
+      troca(box,el("p",{class:"folha-sec",text:"Reembolso"}),el("p",{class:"mut",text:"Essa entrada paga gastos: não conta como renda. Veja quais e quanto sobra no encontro de contas."}),
+        enc,bt("Não é reembolso",async()=>{await api("/api/reembolso/desligar",{id:t.id});await feito("Desligado: voltou a ser uma entrada comum.")}));return box}
+    const pend=D.ligacoes?.pendentes||[];
+    troca(box,el("p",{class:"folha-sec",text:"Essa entrada paga gastos? (reembolso, adiantamento)"}),
+      ...pend.slice(0,6).map(g=>bt(`${g.descricao} · ${brl(g.reembolso)}`,async()=>{await api("/api/reembolso/ligar",{receita:t.id,despesa:g.id});await feito("Ligado: essa entrada não conta como renda.")})),
+      el("div",{},enc));
     return box}
   // gasto: reembolso
   const reemb=el("div",{});
@@ -2139,6 +2154,60 @@ function gerirCategorias(substituir){
   if(substituir&&!$("folha").hidden){$("folhaTit").textContent="Categorias";troca($("folhaCorpo"),el("p",{class:"folha-sec",style:"margin-top:0",text:"Nova categoria"}),nova.el,lista);return}
   folha("Categorias",el("p",{class:"folha-sec",style:"margin-top:0",text:"Nova categoria"}),nova.el,lista)}
 $("gerirCats").onclick=()=>gerirCategorias();
+// ---------- encontro de contas: uma entrada (reembolso, adiantamento) abatendo os gastos que ela paga ----------
+$("abrirEncontro").onclick=()=>encontroContas();
+async function encontroContas(id){
+  if(!id){
+    const l=await api("/api/reembolso/entradas",{});
+    const linha=e=>el("button",{type:"button",class:"enc-l",style:"width:100%;text-align:left",onclick:()=>encontroContas(e.id)},
+      el("div",{style:"min-width:0"},el("div",{class:"nm",text:e.descricao.split("|").pop().trim()}),el("div",{class:"mut",text:`${ddmm(e.data)} · ${e.qtd?`cobre ${e.qtd} ${e.qtd===1?"gasto":"gastos"} · sobra ${brl(e.sobra)}`:cap(e.categoria)}`})),
+      el("span",{class:"vl",text:brl(e.valor)}));
+    const abertas=l.filter(e=>e.qtd),outras=l.filter(e=>!e.qtd);
+    return folha("Encontro de contas",
+      el("p",{class:"mut",style:"margin-top:0",text:"Escolha a entrada (reembolso, adiantamento, Pix de alguém) e vá abatendo os gastos que ela paga. O que ela cobre deixa de contar no seu mês."}),
+      ...(abertas.length?[el("p",{class:"folha-sec",text:"Em andamento"}),el("div",{},...abertas.map(linha))]:[]),
+      el("p",{class:"folha-sec",text:"Entradas dos últimos 60 dias"}),
+      outras.length?el("div",{},...outras.map(linha)):el("p",{class:"mut",text:"Nenhuma entrada nos últimos 60 dias."}))}
+  let filtro="",soMarcados=false;
+  const corpo=el("div",{});
+  const recarregarFundo=()=>{cache.clear();carregar().catch(()=>{})};
+  async function desenhar(){
+    const r=await api("/api/reembolso/encontro",{id});const e=r.entrada;
+    const pct=e.valor>0?Math.min(e.usado/e.valor*100,100):0;
+    const abatido=a=>el("div",{class:"enc-l"},
+      el("div",{style:"min-width:0"},el("div",{class:"nm",text:a.descricao.split("|").pop().trim()}),el("div",{class:"mut",text:`${ddmm(a.data)} · ${cap(a.categoria)}${a.abatido<a.valor-0.005?` · ${brl(a.abatido)} de ${brl(a.valor)}`:""}`})),
+      el("div",{class:"acs"},el("span",{class:"vl",text:brl(a.abatido)}),
+        el("button",{class:"btn ghost sm",type:"button","aria-label":"Desfazer "+a.descricao,onclick:()=>tentar(async()=>{await api("/api/reembolso/desfazer",{receita:id,despesa:a.id});recarregarFundo();await desenhar()})},"Desfazer")));
+    const candidato=g=>{const box=el("div",{class:"enc-l"});
+      const abaterValor=v=>tentar(async()=>{await api("/api/reembolso/abater",{receita:id,despesa:g.id,valor:v});recarregarFundo();await desenhar()});
+      const parcial=()=>{const inp=el("input",{type:"text",inputmode:"decimal",value:Math.min(g.livre,e.sobra).toFixed(2).replace(".",","),"aria-label":"Quanto abater"});
+        box.append(el("div",{class:"painel"},el("span",{text:"R$"}),inp,el("button",{class:"btn pri sm",type:"button",onclick:()=>abaterValor(Number(inp.value.replace(/\./g,"").replace(",",".")))},"Abater")));inp.focus();inp.select()};
+      troca(box,el("div",{style:"min-width:0"},el("div",{class:"nm",text:g.descricao.split("|").pop().trim()}),
+          el("div",{class:"mut",text:`${ddmm(g.data)} · ${cap(g.categoria)}${g.livre<g.valor-0.005?` · falta ${brl(g.livre)} de ${brl(g.valor)}`:""}${g.marcado?" · marcado para reembolso":""}`})),
+        el("div",{class:"acs"},el("span",{class:"vl",text:brl(g.livre)}),
+          el("button",{class:"btn ghost sm",type:"button",title:"Abater outro valor","aria-label":"Abater parte de "+g.descricao,onclick:parcial},"Parte"),
+          el("button",{class:"btn pri sm",type:"button",disabled:e.sobra<=0.005?"":null,onclick:()=>abaterValor()},"Abater")));
+      return box};
+    const q=norm(filtro);
+    const cands=r.candidatos.filter(g=>(!soMarcados||g.marcado)&&(!q||norm(g.descricao+" "+g.categoria).includes(q)));
+    const depois=cands.filter(g=>g.data>=e.data),antes=cands.filter(g=>g.data<e.data);
+    const busca=el("input",{class:"enc-busca",type:"search",placeholder:"Buscar loja ou categoria",value:filtro,"aria-label":"Buscar gasto"});
+    busca.oninput=()=>{filtro=busca.value;clearTimeout(busca._t);busca._t=setTimeout(()=>desenhar().then(()=>{const b=corpo.querySelector(".enc-busca");b?.focus();b?.setSelectionRange(b.value.length,b.value.length)}),250)};
+    const marc=el("label",{class:"check"},el("input",{type:"checkbox",checked:soMarcados?"":null,onchange:ev=>{soMarcados=ev.target.checked;desenhar()}}),"Só os marcados para reembolso");
+    troca(corpo,
+      el("p",{class:"mut",style:"margin-top:0",text:`${ddmm(e.data)} · ${e.descricao}`}),
+      el("div",{class:"enc-res"},el("div",{},el("div",{class:"mut",text:"Entrada"}),el("b",{text:brl(e.valor)})),
+        el("div",{},el("div",{class:"mut",text:"Já abatido"}),el("b",{text:brl(e.usado)})),
+        el("div",{},el("div",{class:"mut",text:e.sobra<0?"Passou":"Sobra"}),el("b",{text:brl(Math.abs(e.sobra))}))),
+      el("div",{class:"enc-barra",role:"progressbar","aria-valuenow":String(Math.round(pct)),"aria-valuemin":"0","aria-valuemax":"100","aria-label":"Quanto da entrada já foi usado"},el("i",{style:`width:${pct}%`})),
+      el("p",{class:"folha-sec",text:r.abatidos.length?`Abatidos (${r.abatidos.length})`:"Abatidos"}),
+      r.abatidos.length?el("div",{},...r.abatidos.map(abatido)):el("p",{class:"mut",text:"Nenhum gasto ainda. Toque em Abater nos gastos abaixo."}),
+      el("p",{class:"folha-sec",text:"Gastos que ela pode pagar"}),busca,marc,
+      ...(depois.length?[el("p",{class:"mut",style:"margin:10px 0 0",text:"Depois da entrada"}),el("div",{},...depois.map(candidato))]:[]),
+      ...(antes.length?[el("p",{class:"mut",style:"margin:10px 0 0",text:"Antes da entrada"}),el("div",{},...antes.map(candidato))]:[]),
+      cands.length?null:el("p",{class:"mut",text:q||soMarcados?"Nada com esse filtro.":"Nenhum gasto em aberto 30 dias antes ou depois dessa entrada."}))}
+  folha("Encontro de contas",corpo);
+  await desenhar()}
 
 // ---------- conversa com o assessor ----------
 const CHAT={aberto:false,carregado:false,enviando:false,msgs:[],erro:null,andamento:null,poll:0};

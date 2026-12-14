@@ -132,6 +132,16 @@ CREATE TABLE IF NOT EXISTS pagos (ref TEXT NOT NULL, mes TEXT NOT NULL, PRIMARY 
   coluna("transacoes", "reembolso", "REAL");
   coluna("transacoes", "reembolso_de", "INTEGER");
 }
+// encontro de contas: quanto de cada entrada (reembolso, adiantamento) abate cada gasto. Uma entrada pode
+// cobrir vários gastos (R$ 500 para os almoços da semana) e um gasto pode ser pago por várias entradas.
+// transacoes.reembolso_de continua marcando a entrada como reembolso (não é renda); é mantido por vinculos.ts.
+if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'reembolso_partes'").get()) {
+  db.exec("CREATE TABLE reembolso_partes (receita_id INTEGER NOT NULL, despesa_id INTEGER NOT NULL, valor REAL NOT NULL, criado_em TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (receita_id, despesa_id))");
+  db.exec("CREATE INDEX idx_reemb_desp ON reembolso_partes(despesa_id)");
+  // ligações antigas (uma entrada -> um gasto) viram partes
+  db.exec(`INSERT OR IGNORE INTO reembolso_partes (receita_id, despesa_id, valor)
+           SELECT e.id, g.id, round(min(e.valor, coalesce(g.reembolso, g.valor)), 2) FROM transacoes e JOIN transacoes g ON g.id = e.reembolso_de`);
+}
 // pedaço de um previsto já pago antes ou fora do dia (ingresso pago agora de um passeio previsto para o dia 12)
 db.exec("CREATE TABLE IF NOT EXISTS previsto_partes (tx_id INTEGER PRIMARY KEY, previsto_id INTEGER NOT NULL, mes TEXT NOT NULL, valor REAL NOT NULL)");
 // anotações rápidas (ideias, listas) mandadas pelo chat ou WhatsApp; lembrar_em = 'YYYY-MM-DD HH:MM' em Brasília
@@ -179,11 +189,12 @@ export function chaveRegra(desc: string): string {
 
 // Categorias iniciais. A lista viva fica na tabela `categorias` (gestão pelo painel).
 // grupo: despesa | receita | fora (fora dos totais de entradas e saídas)
+// poucas e largas: mercado entra em alimentação, contas da casa em moradia, cuidados pessoais em saúde
 export const CATEGORIAS_PADRAO: [string, "despesa" | "receita" | "fora"][] = [
-  ["mercado", "despesa"], ["alimentação", "despesa"], ["transporte", "despesa"], ["moradia", "despesa"],
-  ["contas da casa", "despesa"], ["saúde", "despesa"], ["educação", "despesa"], ["lazer", "despesa"],
-  ["compras", "despesa"], ["assinaturas", "despesa"], ["cuidados pessoais", "despesa"], ["pets", "despesa"],
-  ["presentes e doações", "despesa"], ["taxas e impostos", "despesa"], ["salário", "receita"], ["renda extra", "receita"],
+  ["alimentação", "despesa"], ["transporte", "despesa"], ["moradia", "despesa"],
+  ["saúde", "despesa"], ["educação", "despesa"], ["lazer", "despesa"],
+  ["compras", "despesa"], ["assinaturas", "despesa"], ["pets", "despesa"],
+  ["salário", "receita"], ["renda extra", "receita"],
   ["investimentos", "fora"], ["transferências", "fora"], ["pagamento de fatura", "fora"], ["outros", "despesa"],
 ];
 // não podem ser renomeadas nem removidas: o código e o classificador dependem delas
@@ -219,7 +230,13 @@ CREATE TABLE IF NOT EXISTS chat_confirmacoes (
 `);
 {
   const ins = db.prepare("INSERT OR IGNORE INTO categorias (nome, grupo, sistema, ordem) VALUES (?, ?, ?, ?)");
-  CATEGORIAS_PADRAO.forEach(([nome, grupo], i) => ins.run(nome, grupo, CATEGORIAS_SISTEMA.includes(nome) ? 1 : 0, i));
+  // a lista padrão só entra na primeira vez: depois, categoria removida pelo painel não pode voltar sozinha.
+  // as do sistema sempre existem (o código depende delas).
+  const vazia = !db.prepare("SELECT 1 FROM categorias LIMIT 1").get();
+  CATEGORIAS_PADRAO.forEach(([nome, grupo], i) => {
+    const sistema = CATEGORIAS_SISTEMA.includes(nome);
+    if (vazia || sistema) ins.run(nome, grupo, sistema ? 1 : 0, i);
+  });
   // categoria usada por algum lançamento e que não está na tabela (ex.: criada por versão antiga)
   db.exec(`INSERT OR IGNORE INTO categorias (nome) SELECT DISTINCT categoria FROM transacoes WHERE categoria <> 'a classificar'`);
 }

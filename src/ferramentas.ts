@@ -264,9 +264,30 @@ export const ferramentas: Ferramenta[] = [
   {
     name: "listar_previstos",
     rotulo: "Viu os previstos",
-    description: "Entradas e gastos previstos ativos (com id), inclusive os que serão pagos no cartão. Use antes de corrigir um previsto.",
+    description:
+      "Entradas e gastos previstos ativos (com id), inclusive os que serão pagos no cartão. gasto_ligado = soma dos gastos já ligados a ele (todos os meses); qtd_ligados = quantos. Use antes de corrigir um previsto. Para saber QUAIS gastos são de um previsto, use gastos_do_previsto.",
     input_schema: () => ({ type: "object", properties: {} }),
-    exec: () => db.prepare("SELECT id, tipo, nome, valor, data, mensal, categoria, cartao FROM previstos WHERE ativo = 1 ORDER BY data").all(),
+    exec: () =>
+      db
+        .prepare(
+          `SELECT p.id, p.tipo, p.nome, p.valor, p.data, p.mensal, p.categoria, p.cartao,
+                  round(coalesce(sum(pp.valor), 0), 2) gasto_ligado, count(pp.tx_id) qtd_ligados
+           FROM previstos p LEFT JOIN previsto_partes pp ON pp.previsto_id = p.id
+           WHERE p.ativo = 1 GROUP BY p.id ORDER BY p.data`,
+        )
+        .all(),
+  },
+  {
+    name: "gastos_do_previsto",
+    rotulo: "Abriu o previsto",
+    description:
+      "Um gasto previsto por dentro: 'ligados' são os gastos já colocados nele (cada um com id, data, loja e valor), gasto_ligado/falta/passou_do_previsto são a conta exata, e 'candidatos' são os gastos de 3 dias antes até 1 dia depois da data que ainda não estão em previsto nenhum e podem ser dele. Use para 'quanto gastei no aniversário', 'quanto economizei na viagem', 'o que já entrou no previsto X'.",
+    input_schema: () => ({
+      type: "object",
+      properties: { previsto: id, mes: { type: "string", pattern: "^[0-9]{4}-[0-9]{2}$", description: "só para previsto mensal" } },
+      required: ["previsto"],
+    }),
+    exec: (i) => vinc.gastosDoPrevisto(i),
   },
   {
     name: "quanto_posso_gastar",
@@ -498,7 +519,7 @@ ferramentas.push(
     name: "ligar_reembolso",
     rotulo: "Ligou o reembolso",
     escreve: true,
-    description: "Liga a entrada que devolveu o dinheiro (receita) ao gasto que foi reembolsado (despesa), quando o valor não bateu sozinho. A entrada deixa de contar como renda.",
+    description: "Liga a entrada que devolveu o dinheiro (receita) a um gasto (despesa), abatendo o que der (o menor entre o que sobra da entrada e o que falta do gasto). Uma entrada pode cobrir vários gastos: chame uma vez para cada gasto. A entrada deixa de contar como renda.",
     input_schema: () => ({ type: "object", properties: { receita: id, despesa: id }, required: ["receita", "despesa"] }),
     exec: (i) => vinc.ligarReembolso(i),
   },
@@ -508,6 +529,26 @@ ferramentas.push(
     description: "Gastos marcados para reembolso que ainda não voltaram (quanto te devem).",
     input_schema: () => ({ type: "object", properties: {} }),
     exec: () => vinc.reembolsosPendentes(),
+  },
+  {
+    name: "encontro_de_contas",
+    rotulo: "Abriu o encontro de contas",
+    description:
+      "Uma entrada que paga gastos (reembolso, adiantamento: 'recebi 500 para os almoços da semana'): quanto dela já abateu gastos (abatidos, com id, loja, data e valor), quanto sobra, e os gastos de 30 dias antes a 30 depois que ela ainda pode cobrir. Sem receita, lista as entradas dos últimos 60 dias com o que sobra de cada uma. Para abater, use ligar_reembolso (ou o valor exato com abater_valor).",
+    input_schema: () => ({ type: "object", properties: { receita: id } }),
+    exec: (i) => (i.receita ? vinc.encontroDeContas(i.receita) : { entradas: vinc.entradasParaEncontro() }),
+  },
+  {
+    name: "abater_valor",
+    rotulo: "Abateu no encontro",
+    escreve: true,
+    description: "Abate um valor exato de uma entrada num gasto (ex.: só R$ 20 dos R$ 34,98 do almoço). valor=0 desfaz esse abate.",
+    input_schema: () => ({
+      type: "object",
+      properties: { receita: id, despesa: id, valor: { type: "number", minimum: 0 } },
+      required: ["receita", "despesa", "valor"],
+    }),
+    exec: (i) => (Number(i.valor) === 0 ? vinc.desfazerAbate(i) : vinc.abater(i)),
   },
   {
     name: "vincular_ao_previsto",

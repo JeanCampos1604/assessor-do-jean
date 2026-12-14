@@ -229,12 +229,15 @@ async function avisosDoDia() {
   if (whats.whatsLigado()) {
     const urgente = novos.some((a) => a.nivel === "urgente");
     const texto = novos.map((a) => `• *${titulo(a.titulo)}*: ${a.texto}`).join("\n");
-    if ((whats.janelaAberta() || whats.podeResumoPago(urgente)) && (await whats.avisarNoWhats(texto, true))) return;
+    // entra na conversa também: "é amanhã", "já paguei" logo depois são resposta a este aviso
+    if ((whats.janelaAberta() || whats.podeResumoPago(urgente)) && (await whats.avisarNoWhats(texto, true))) return avisoNaConversa(texto);
     if (whats.tetoAtingidoAgora() && temAparelho())
       await enviar({ titulo: `WhatsApp chegou no teto de ${brl(whats.teto())}`, texto: "Até o mês virar, os avisos chegam por aqui. Falar com o Assessor no WhatsApp continua grátis.", url: "/", tag: "whats-teto" });
   }
-  if (temAparelho())
+  if (temAparelho()) {
     for (const a of novos) await enviar({ titulo: titulo(a.titulo), texto: a.texto, url: "/#plano", urgente: a.nivel === "urgente" });
+    avisoNaConversa(novos.map((a) => `• ${titulo(a.titulo)}: ${a.texto}`).join("\n"));
+  }
 }
 
 // ---------- fechamento do mês (dia 1, a partir das 8h; até o dia 3 se o servidor estava fora) ----------

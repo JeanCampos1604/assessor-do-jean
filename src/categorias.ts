@@ -92,6 +92,7 @@ export function renomearCategoria(p: { de: unknown; para: unknown }) {
     const n = db.prepare("UPDATE transacoes SET categoria = ? WHERE categoria = ?").run(para, de).changes;
     db.prepare("UPDATE regras_categoria SET categoria = ? WHERE categoria = ?").run(para, de);
     db.prepare("UPDATE despesas_fixas SET categoria = ? WHERE categoria = ?").run(para, de);
+    db.prepare("UPDATE previstos SET categoria = ? WHERE categoria = ?").run(para, de);
     db.prepare("UPDATE orcamentos SET categoria = ? WHERE categoria = ?").run(para, de);
     return { ok: true, nome: para, lancamentos: Number(n) };
   });
@@ -107,6 +108,7 @@ export function removerCategoria(p: { nome: unknown; destino: unknown }) {
     const n = db.prepare("UPDATE transacoes SET categoria = ? WHERE categoria = ?").run(destino, nome).changes;
     db.prepare("UPDATE regras_categoria SET categoria = ? WHERE categoria = ?").run(destino, nome);
     db.prepare("UPDATE despesas_fixas SET categoria = ? WHERE categoria = ?").run(destino, nome);
+    db.prepare("UPDATE previstos SET categoria = ? WHERE categoria = ?").run(destino, nome);
     const lim = db.prepare("SELECT valor_mensal FROM orcamentos WHERE categoria = ?").get(nome) as { valor_mensal: number } | undefined;
     if (lim) {
       db.prepare(
