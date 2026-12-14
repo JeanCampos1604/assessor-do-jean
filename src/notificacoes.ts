@@ -16,6 +16,7 @@ import { avisoNaConversa, mensagemDoAssessor } from "./chat.ts";
 import type { BoletoNubank } from "./nubank.ts";
 import * as agenda from "./agenda.ts";
 import { lembretesDeAnotacao } from "./anotacoes.ts";
+import { sugerirReembolso } from "./vinculos.ts";
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS push_inscricoes (endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL, criado_em TEXT NOT NULL DEFAULT (datetime('now')));
@@ -130,10 +131,11 @@ async function umaVez(chave: string, n: Notificacao) {
 
 /** Movimento do dia a dia (gasto, entrada, Caju): WhatsApp se a conversa estiver aberta (grátis), senão notificação. */
 // tx: o lançamento de que o aviso fala (responder citando o aviso no WhatsApp mexe nele)
-async function entregar(n: Notificacao, tx?: number) {
+async function entregar(n: Notificacao, tx?: number, contexto = "") {
   const texto = `*${n.titulo}*\n${n.texto}`;
-  // saiu no WhatsApp: entra também na conversa, para "coloca como reembolsável" logo depois saber de qual lançamento é
-  if (await whats.avisarNoWhats(texto, false, tx)) return avisoNaConversa(texto, tx);
+  // saiu no WhatsApp: entra também na conversa, para "coloca como reembolsável" logo depois saber de qual lançamento é.
+  // `contexto` (ids) vai só para a conversa: o "sim" seguinte sabe o que ligar
+  if (await whats.avisarNoWhats(texto, false, tx)) return avisoNaConversa(texto + contexto, tx);
   if (temAparelho()) await enviar(n);
 }
 
@@ -203,7 +205,15 @@ export async function lancamentosNovos() {
 
   const gastos = novos.filter((t) => t.tipo === "despesa");
   const entradas = novos.filter((t) => t.tipo === "receita");
-  for (const t of entradas) await entregar({ titulo: `Entrou ${brl(t.valor)}`, texto: loja(t.descricao), url: "/#trans", tag: `tx${t.id}` }, t.id);
+  for (const t of entradas) {
+    // Pix que bate com quem te deve (ou com o valor de um reembolso esperado): pergunta, um "sim" liga
+    const s = sugerirReembolso(t.id);
+    // valor exato já foi ligado sozinho na sincronização: só conta o que fez
+    const ligado = db.prepare("SELECT g.descricao FROM transacoes e JOIN transacoes g ON g.id = e.reembolso_de WHERE e.id = ?").get(t.id) as { descricao: string } | undefined;
+    const pergunta = ligado ? `\nÉ a volta de ${loja(ligado.descricao)}: já liguei, não conta como renda.` : s ? `\nÉ a volta de ${s.gastos.map((g) => `${loja(g.descricao)} (${brl(g.falta)})`).join(", ")}? Responda "sim" que eu ligo.` : "";
+    const ctx = s ? `\n[reembolso sugerido: entrada ${t.id}, gastos ${s.gastos.map((g) => g.id).join(", ")}]` : "";
+    await entregar({ titulo: `Entrou ${brl(t.valor)}`, texto: loja(t.descricao) + pergunta, url: "/#trans", tag: `tx${t.id}` }, t.id, ctx);
+  }
   if (gastos.length && gastos.length <= 3)
     for (const t of gastos)
       await entregar({ titulo: `${brl(t.valor)} em ${loja(t.descricao)}`, texto: restanteDe(t.categoria) ?? t.categoria, url: "/#plano", tag: `tx${t.id}` }, t.id);

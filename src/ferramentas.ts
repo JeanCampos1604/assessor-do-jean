@@ -293,7 +293,7 @@ export const ferramentas: Ferramenta[] = [
   {
     name: "quanto_posso_gastar",
     rotulo: "Conferiu o plano do mês",
-    description: "Quanto ainda dá para gastar neste mês (total e por categoria), quanto por dia até o fim do mês e o percentual usado de cada limite.",
+    description: "Quanto ainda dá para gastar neste mês (total e por categoria), quanto por dia até o fim do mês e o percentual usado de cada limite. O limite e o restante são só o dia a dia (variável); fixas_num são as contas fixas da categoria (ex.: moradia = aluguel e internet) e fixas_pagas_num o que delas já saiu. Custo da categoria no mês = limite + fixas_num. Ao mudar um limite, mude só a parte do dia a dia.",
     input_schema: () => ({ type: "object", properties: { categoria: { type: "string" } } }),
     exec: (i) => plano.quantoPossoGastar(i.categoria),
   },
@@ -513,7 +513,11 @@ ferramentas.push(
     escreve: true,
     description:
       "Marca que um gasto (id de listar_transacoes) vai ser reembolsado: paguei por alguém, a empresa devolve, racharam a conta. Só a parte que fica com o usuário conta no mês e no gasto por dia. valor = quanto volta (sem valor: tudo; 0 desmarca). Quando a entrada do reembolso chegar com o mesmo valor, ela é ligada sozinha e não conta como renda.",
-    input_schema: () => ({ type: "object", properties: { id, valor: { type: "number", minimum: 0, maximum: 1_000_000 } }, required: ["id"] }),
+    input_schema: () => ({
+      type: "object",
+      properties: { id, valor: { type: "number", minimum: 0, maximum: 1_000_000 }, quem: { type: "string", description: "De quem volta (Paulo, empresa): ajuda a reconhecer o Pix" } },
+      required: ["id"],
+    }),
     exec: (i) => vinc.marcarReembolso(i),
   },
   {
@@ -525,11 +529,20 @@ ferramentas.push(
     exec: (i) => vinc.ligarReembolso(i),
   },
   {
+    name: "confirmar_reembolso",
+    rotulo: "Ligou o reembolso",
+    escreve: true,
+    description:
+      "Confirma que uma entrada (receita) é a volta de um ou mais gastos marcados para reembolso: liga a entrada a cada gasto com o que falta dele. Use depois de um aviso 'Entrou R$ ... É a volta de ...?' com [reembolso sugerido: entrada X, gastos Y, Z] quando o usuário disser sim.",
+    input_schema: () => ({ type: "object", properties: { entrada: id, gastos: { type: "array", items: { type: "integer" } } }, required: ["entrada", "gastos"] }),
+    exec: (i) => vinc.confirmarReembolso(i),
+  },
+  {
     name: "reembolsos_pendentes",
     rotulo: "Viu os reembolsos",
-    description: "Gastos marcados para reembolso que ainda não voltaram (quanto te devem).",
+    description: "Reembolsos: a_receber (gastos marcados que ainda não voltaram, com de quem), chegou (entradas que parecem ser a volta de algum deles) e recebidos nos últimos 90 dias.",
     input_schema: () => ({ type: "object", properties: {} }),
-    exec: () => vinc.reembolsosPendentes(),
+    exec: () => vinc.resumoReembolsos(),
   },
   {
     name: "encontro_de_contas",

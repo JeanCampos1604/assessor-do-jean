@@ -3,7 +3,7 @@
 //   e a entrada que devolve o dinheiro não conta como renda;
 // - gasto que faz parte de um previsto (ingresso pago hoje de um passeio previsto para o dia 12):
 //   o previsto fica só com o que falta, então o gasto não conta duas vezes.
-import { db } from "./db.ts";
+import { db, chaveDescricao } from "./db.ts";
 import { previstosDoMes, somaMes } from "./caixa.ts";
 import { agoraLocal } from "./util.ts";
 
@@ -30,7 +30,7 @@ function marcarEntrada(receita: number) {
 }
 
 /** Marca (ou desmarca, com valor 0) quanto de um gasto vai voltar. Sem valor: tudo. */
-export function marcarReembolso(p: { id?: unknown; valor?: unknown }) {
+export function marcarReembolso(p: { id?: unknown; valor?: unknown; quem?: unknown }) {
   const t = tx(p.id);
   if (!t || t.tipo !== "despesa") throw new Error("Só gasto pode ser reembolsado");
   const v = p.valor == null || p.valor === "" ? t.valor : Number(p.valor);
@@ -39,14 +39,16 @@ export function marcarReembolso(p: { id?: unknown; valor?: unknown }) {
   if (v === 0) {
     const entradas = db.prepare("SELECT receita_id FROM reembolso_partes WHERE despesa_id = ?").all(t.id) as { receita_id: number }[];
     db.prepare("DELETE FROM reembolso_partes WHERE despesa_id = ?").run(t.id);
-    db.prepare("UPDATE transacoes SET reembolso = NULL WHERE id = ?").run(t.id);
+    db.prepare("UPDATE transacoes SET reembolso = NULL, reembolso_quem = NULL WHERE id = ?").run(t.id);
     for (const e of entradas) marcarEntrada(e.receita_id);
     return { ok: true, reembolso: 0 };
   }
   const coberto = cobertoDoGasto(t.id);
   if (v < coberto - 0.005) throw new Error(`Já voltaram ${coberto.toFixed(2).replace(".", ",")} desse gasto; desfaça no encontro de contas antes de baixar`);
   db.prepare("UPDATE transacoes SET reembolso = ? WHERE id = ?").run(r2(v), t.id);
-  return { ok: true, reembolso: r2(v) };
+  const quem = String(p.quem ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
+  if (quem) db.prepare("UPDATE transacoes SET reembolso_quem = ? WHERE id = ?").run(quem, t.id);
+  return { ok: true, reembolso: r2(v), quem: quem || null };
 }
 
 /**
@@ -97,11 +99,11 @@ export function reembolsosPendentes() {
   return (
     db
       .prepare(
-        `SELECT g.id, g.descricao, g.valor, g.reembolso marcado, g.data, g.conta,
+        `SELECT g.id, g.descricao, g.valor, g.reembolso marcado, g.data, g.conta, g.categoria, g.reembolso_quem quem,
                 coalesce((SELECT sum(rp.valor) FROM reembolso_partes rp JOIN transacoes e ON e.id = rp.receita_id WHERE rp.despesa_id = g.id), 0) voltou
          FROM transacoes g WHERE g.tipo = 'despesa' AND g.reembolso > 0 ORDER BY g.data`,
       )
-      .all() as { id: number; descricao: string; valor: number; marcado: number; voltou: number; data: string; conta: string | null }[]
+      .all() as { id: number; descricao: string; valor: number; marcado: number; voltou: number; data: string; conta: string | null; categoria: string; quem: string | null }[]
   )
     .filter((g) => g.marcado - g.voltou > 0.005)
     .map(({ marcado, voltou, ...g }) => ({ ...g, reembolso: r2(marcado - voltou), ja_voltou: r2(voltou) }));
@@ -137,6 +139,91 @@ export function encontrarReembolsos() {
     n++;
   }
   return n;
+}
+
+// ---------- reembolsos: a receber, chegou e pode ser, recebidos ----------
+// palavras de um nome para comparar com a descrição do Pix ("Paulo Vinicius" x "Transferência recebida|PAULO VINICIUS GRANEIRO")
+const palavras = (s: string) => chaveDescricao(s).split(" ").filter((w) => w.length >= 3 && !["pix", "transferencia", "recebida", "enviada", "pelo", "para"].includes(w));
+
+/**
+ * Esta entrada pode ser o reembolso de quais gastos que estão esperando? Pelo nome de quem deve (marcado no gasto)
+ * ou pelo valor: um gasto com o valor exato, ou os gastos da mesma pessoa que somam o valor.
+ * Só sugere: quem liga é o usuário (um toque no painel ou "sim" no WhatsApp).
+ */
+export function sugerirReembolso(entrada: unknown) {
+  const e = tx(entrada);
+  if (!e || e.tipo !== "receita" || e.reembolso_de != null || usadoDaEntrada(e.id) > 0.005) return null;
+  if (db.prepare("SELECT 1 FROM push_enviados WHERE chave = ?").get(`reemb-nao:${e.id}`)) return null;
+  const pend = reembolsosPendentes().filter((g) => g.data <= e.data && g.data >= somaDia(e.data, -120));
+  if (!pend.length) return null;
+  const doPix = new Set(palavras(e.descricao.split("|").pop() ?? ""));
+  const daPessoa = pend.filter((g) => g.quem && palavras(g.quem).some((w) => doPix.has(w)));
+  const perto = (a: number, b: number) => Math.abs(a - b) < 0.015;
+  const soma = (l: typeof pend) => r2(l.reduce((s, g) => s + g.reembolso, 0));
+  let gastos: typeof pend = [];
+  if (daPessoa.length && soma(daPessoa) <= e.valor + 0.015) gastos = daPessoa; // a pessoa devolveu tudo (ou mais)
+  else if (daPessoa.length) gastos = daPessoa.filter((g) => perto(g.reembolso, e.valor)).slice(0, 1);
+  // só pelo valor: gasto sem "de quem" (se tem dono e o Pix é de outra pessoa, não é dele)
+  if (!gastos.length) gastos = pend.filter((g) => !g.quem && perto(g.reembolso, e.valor)).slice(0, 1);
+  if (!gastos.length) return null;
+  return {
+    entrada: { id: e.id, data: e.data, descricao: e.descricao, valor: e.valor },
+    gastos: gastos.map((g) => ({ id: g.id, descricao: g.descricao, data: g.data, quem: g.quem, falta: g.reembolso })),
+    total: soma(gastos),
+  };
+}
+
+/** "É isso": a entrada paga esses gastos (o que falta de cada um, até acabar a entrada). */
+export function confirmarReembolso(p: { entrada?: unknown; gastos?: unknown }) {
+  const ids = (Array.isArray(p.gastos) ? p.gastos : [p.gastos]).map(Number).filter((n) => Number.isInteger(n) && n > 0);
+  if (!ids.length) throw new Error("Diga quais gastos essa entrada paga");
+  const feitos = [];
+  // gasto marcado: usa só o que falta voltar (marcou 30 de um almoço de 120: liga 30, não 120)
+  const falta = new Map(reembolsosPendentes().map((g) => [g.id, g.reembolso]));
+  for (const id of ids) {
+    try {
+      const e = tx(p.entrada);
+      const sobra = e ? r2(e.valor - usadoDaEntrada(e.id)) : 0;
+      const f = falta.get(id);
+      feitos.push({ id, ...abater({ receita: p.entrada, despesa: id, valor: f != null ? Math.min(f, sobra) : undefined }) });
+    } catch (err) {
+      if (!feitos.length) throw err;
+    }
+  }
+  return { ok: true, ligados: feitos.length, sobra_da_entrada: feitos.at(-1)?.sobra_da_entrada ?? null };
+}
+
+/** "Não é reembolso": para de sugerir esta entrada. */
+export function naoEhReembolso(entrada: unknown) {
+  db.prepare("INSERT OR IGNORE INTO push_enviados (chave) VALUES (?)").run(`reemb-nao:${Number(entrada)}`);
+  return { ok: true };
+}
+
+/** A tela de Reembolsos: quanto te devem, o que chegou e pode ser reembolso, e o que já voltou (90 dias). */
+export function resumoReembolsos() {
+  const { data: hoje } = agoraLocal();
+  const aReceber = reembolsosPendentes().map((g) => ({ ...g, dias: Math.max(0, Math.round((Date.parse(hoje) - Date.parse(g.data)) / 86_400_000)) }));
+  const recentes = db
+    .prepare(
+      `SELECT t.id FROM transacoes t WHERE t.tipo = 'receita' AND t.reembolso_de IS NULL AND t.data >= ?
+         AND t.categoria NOT IN ('salário', 'investimentos', 'pagamento de fatura') ORDER BY t.data DESC LIMIT 60`,
+    )
+    .all(somaDia(hoje, -45)) as { id: number }[];
+  const chegou = aReceber.length ? recentes.map((r) => sugerirReembolso(r.id)).filter((s) => s != null) : [];
+  const entradas = db
+    .prepare(
+      `SELECT DISTINCT e.id, e.data, e.descricao, e.valor FROM reembolso_partes rp JOIN transacoes e ON e.id = rp.receita_id
+       WHERE e.data >= ? ORDER BY e.data DESC, e.id DESC`,
+    )
+    .all(somaDia(hoje, -90)) as { id: number; data: string; descricao: string; valor: number }[];
+  const recebidos = entradas.map((e) => {
+    const gastos = db
+      .prepare("SELECT g.id, g.descricao, g.data, rp.valor FROM reembolso_partes rp JOIN transacoes g ON g.id = rp.despesa_id WHERE rp.receita_id = ? ORDER BY g.data")
+      .all(e.id) as { id: number; descricao: string; data: string; valor: number }[];
+    const usado = r2(gastos.reduce((s, g) => s + g.valor, 0));
+    return { ...e, gastos, usado, sobra: r2(e.valor - usado) };
+  });
+  return { a_receber: aReceber, total_a_receber: r2(aReceber.reduce((s, g) => s + g.reembolso, 0)), chegou, recebidos };
 }
 
 // ---------- tela do encontro de contas ----------

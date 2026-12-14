@@ -35,7 +35,7 @@ if (loginLigado && hostPublico) HOSTS.add(hostPublico);
 
 function dados(mes: string) {
   const transacoes = db
-    .prepare("SELECT id, tipo, valor, descricao, categoria, data, conta, pendente, fatura, origem, max(coalesce(reembolso, 0), coalesce((SELECT sum(rp.valor) FROM reembolso_partes rp JOIN transacoes e ON e.id = rp.receita_id WHERE rp.despesa_id = transacoes.id), 0)) reembolso, reembolso_de FROM transacoes WHERE data LIKE ? ORDER BY data DESC, id DESC")
+    .prepare("SELECT id, tipo, valor, descricao, categoria, data, conta, pendente, fatura, origem, reembolso_quem, max(coalesce(reembolso, 0), coalesce((SELECT sum(rp.valor) FROM reembolso_partes rp JOIN transacoes e ON e.id = rp.receita_id WHERE rp.despesa_id = transacoes.id), 0)) reembolso, reembolso_de FROM transacoes WHERE data LIKE ? ORDER BY data DESC, id DESC")
     .all(`${mes}-%`);
   const meses = (db.prepare("SELECT DISTINCT substr(data,1,7) m FROM transacoes ORDER BY m DESC").all() as { m: string }[]).map((r) => r.m).filter((m) => m <= agoraLocal().data.slice(0, 7));
   const orcamentos = db.prepare("SELECT categoria, valor_mensal FROM orcamentos").all();
@@ -152,6 +152,9 @@ const acoes: Record<string, (p: any) => unknown> = {
   "/api/reembolso/encontro": ({ id }) => vinc.encontroDeContas(id),
   "/api/reembolso/abater": (p) => vinc.abater(p),
   "/api/reembolso/desfazer": (p) => vinc.desfazerAbate(p),
+  "/api/reembolsos": () => vinc.resumoReembolsos(),
+  "/api/reembolso/confirmar": (p) => vinc.confirmarReembolso(p),
+  "/api/reembolso/nao": ({ entrada }) => vinc.naoEhReembolso(entrada),
   "/api/previsto/gastos": (p) => vinc.gastosDoPrevisto(p),
   "/api/bolso/abrir": (p) => bolsos.abrirBolso(p),
   "/api/bolso/fechar": (p) => bolsos.fecharBolso(p),

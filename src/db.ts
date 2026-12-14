@@ -131,6 +131,8 @@ CREATE TABLE IF NOT EXISTS pagos (ref TEXT NOT NULL, mes TEXT NOT NULL, PRIMARY 
   // gasto que vai voltar (paguei por alguém, empresa reembolsa): quanto volta; e a entrada que devolveu
   coluna("transacoes", "reembolso", "REAL");
   coluna("transacoes", "reembolso_de", "INTEGER");
+  // de quem o reembolso vai voltar ("Paulo", "empresa"): ajuda a reconhecer o Pix quando ele chegar
+  coluna("transacoes", "reembolso_quem", "TEXT");
 }
 // encontro de contas: quanto de cada entrada (reembolso, adiantamento) abate cada gasto. Uma entrada pode
 // cobrir vários gastos (R$ 500 para os almoços da semana) e um gasto pode ser pago por várias entradas.

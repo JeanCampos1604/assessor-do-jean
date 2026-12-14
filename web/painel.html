@@ -875,7 +875,7 @@ body:not([data-aba=trans]) .mesbox{display:none}
         </div>
         <label class="check"><input type="checkbox" id="soPend">Só pendentes</label>
         <button class="btn sm ghost" id="gerirCats" style="margin-left:auto"><svg class="i" viewBox="0 0 24 24"><path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><path d="M7.5 7.5h.01"/></svg>Categorias</button>
-        <button class="btn sm ghost" id="abrirEncontro" title="Ligar uma entrada (reembolso, adiantamento) aos gastos que ela paga"><svg class="i" viewBox="0 0 24 24"><path d="M7 7h11l-3-3M17 17H6l3 3"/></svg>Encontro de contas</button>
+        <button class="btn sm ghost" id="abrirEncontro" title="Quanto te devem, o que chegou e o que já voltou"><svg class="i" viewBox="0 0 24 24"><path d="M7 7h11l-3-3M17 17H6l3 3"/></svg>Reembolsos</button>
       </div>
       <div class="resumo" id="resumoTrans"></div>
       <div id="tab"></div>
@@ -1249,7 +1249,7 @@ function inicio(){
   if(v){const l=v.livre,cs=[...v.categorias].sort((a,b)=>b.limite-a.limite),g=v.guardar,pctG=g.a_guardar?Math.min(g.guardado/g.a_guardar,1)*100:100;
     const env=c=>el("button",{class:"envc",onclick:()=>explicarCategoria(c.categoria)},
       el("div",{class:"l"},el("b",{},cap(c.categoria),c.caju!=null?el("small",{class:"mut",style:"font-weight:500;margin-left:6px",text:brl(c.caju)+" no Caju"}):null),
-        el("span",{class:c.resta<0?"neg":""},c.resta<0?"passou "+brl(-c.resta):"tem "+brl(c.resta),
+        el("span",{class:c.resta<0?"neg":""},(c.fixas?"dia a dia: ":"")+(c.resta<0?"passou "+brl(-c.resta):"tem "+brl(c.resta)),
           // gasto de todo dia: o ritmo até o fim do mês, discreto embaixo do valor
           DIARIOS.includes(c.categoria)&&c.resta>0?el("small",{class:"dia",text:brl(c.resta/v.dias_restantes)+"/dia"}):null)),
       el("div",{class:"trilho"},el("i",{class:c.uso_pct>=100?"bad":c.uso_pct>=80?"warn":"",style:`width:${Math.min(c.uso_pct,100)}%`})),
@@ -1473,7 +1473,9 @@ function explicarFixas(){
 // quanto do ritmo diário o Caju cobre e quanto sai em dinheiro
 function cajuDia(cat,r,dias){const cj=D.envelopes?.categorias.find(x=>x.categoria===cat)?.caju;
   return cj?` Desse valor, ${brl(Math.min(cj,r)/dias)} por dia sai do Caju e ${brl(Math.max(r-cj,0)/dias)} do dinheiro.`:""}
-const fixasTxt=c=>`contas fixas ${brl(c.fixas)}${c.fixas_pagas?` (pago ${brl(c.fixas_pagas)})`:""} + dia a dia ${brl(c.limite)} = ${brl(c.fixas+c.limite)} no mês`;
+// custo real da categoria: contas fixas dela (moradia: aluguel, internet) + o limite do dia a dia
+const fixasTxt=c=>`${brl(c.gasto+c.fixas_pagas)} de ${brl(c.fixas+c.limite)} no mês · fixas ${brl(c.fixas)}${c.fixas_pagas?` (pago ${brl(c.fixas_pagas)})`:""} + dia a dia ${brl(c.limite)}`;
+const fixasDaCat=cat=>(D.fixas||[]).filter(f=>f.categoria===cat).reduce((s,f)=>s+f.valor,0);
 function explicarCategoria(cat){const s=sit(),c=s?.categorias.find(x=>x.categoria===cat),semLim=s?.gastos_sem_limite?.find(x=>x.categoria===cat);
   const l=c||semLim?txDe((c||semLim).ids||[]):D.transacoes.filter(t=>noGasto(t)&&t.categoria===cat).sort((a,b)=>b.data.localeCompare(a.data));
   const g=somaLiq(l),dev=l.filter(devolve).length,botoes=el("div",{class:"ex-botoes"},el("button",{class:"btn sm",onclick:()=>{fecharFolha();setTimeout(()=>verCategoria(cat),60)}},"Ver em Gastos"),
@@ -1724,7 +1726,7 @@ function editorLimites(){
     rg.oninput=()=>{nb.value=rg.value;set(rg.value)};nb.oninput=()=>{const x=valorDigitado(nb.value);rg.value=String(x||0);set(x||0)};pct();
     const passo=d=>{const x=Math.max(0,Math.round(((valorDigitado(nb.value)||0)+d)/10)*10);nb.value=String(x);rg.value=String(x);set(x)};
     const linhaEl=el("div",{class:"lim"+(v.valor?"":" zerado")},
-      el("div",{class:"lim-nm"},el("b",{text:cap(c)}),el("span",{class:"mut",text:v.media!=null?"média 3 meses "+brl(v.media):"sem média"})),
+      el("div",{class:"lim-nm"},el("b",{text:cap(c)}),el("span",{class:"mut",text:(v.media!=null?"média 3 meses "+brl(v.media):"sem média")+(fixasDaCat(c)?` · só o dia a dia: as fixas (${brl(fixasDaCat(c))}) já estão separadas`:"")})),
       el("div",{class:"lim-rg"},rg,marca),
       el("div",{class:"lim-passo"},el("button",{"aria-label":"Menos 50 em "+cap(c),onclick:()=>passo(-50)},"−")),
       el("div",{class:"lim-in"},el("span",{class:"mut",text:"R$"}),nb),
@@ -2071,26 +2073,28 @@ function secaoLigacoes(t){
   const box=el("div",{style:"margin-top:18px"});
   const bt=(txt,f,cls="btn ghost sm")=>el("button",{class:cls,type:"button",style:"margin:4px 6px 0 0",onclick:()=>tentar(f)},txt);
   if(t.tipo==="receita"){
-    const enc=bt("Encontro de contas",()=>encontroContas(t.id),"btn pri sm");
+    const enc=bt("Paga vários gastos? Dividir",()=>encontroContas(t.id));
     if(t.reembolso_de){
-      troca(box,el("p",{class:"folha-sec",text:"Reembolso"}),el("p",{class:"mut",text:"Essa entrada paga gastos: não conta como renda. Veja quais e quanto sobra no encontro de contas."}),
-        enc,bt("Não é reembolso",async()=>{await api("/api/reembolso/desligar",{id:t.id});await feito("Desligado: voltou a ser uma entrada comum.")}));return box}
+      troca(box,el("p",{class:"folha-sec",text:"Reembolso"}),el("p",{class:"mut",text:"Essa entrada é a volta de um gasto: não conta como renda."}),
+        bt("Ver o que ela pagou",()=>encontroContas(t.id),"btn pri sm"),bt("Não é reembolso",async()=>{await api("/api/reembolso/desligar",{id:t.id});await feito("Desligado: voltou a ser uma entrada comum.")}));return box}
     const pend=D.ligacoes?.pendentes||[];
-    troca(box,el("p",{class:"folha-sec",text:"Essa entrada paga gastos? (reembolso, adiantamento)"}),
-      ...pend.slice(0,6).map(g=>bt(`${g.descricao} · ${brl(g.reembolso)}`,async()=>{await api("/api/reembolso/ligar",{receita:t.id,despesa:g.id});await feito("Ligado: essa entrada não conta como renda.")})),
+    troca(box,el("p",{class:"folha-sec",text:pend.length?"É a volta de algum destes?":"Reembolso ou adiantamento?"}),
+      ...pend.slice(0,6).map(g=>bt(`${g.descricao.split("|").pop().trim()}${g.quem?" ("+g.quem+")":""} · ${brl(g.reembolso)}`,async()=>{await api("/api/reembolso/ligar",{receita:t.id,despesa:g.id});await feito("Ligado: essa entrada não conta como renda.")})),
       el("div",{},enc));
     return box}
   // gasto: reembolso
   const reemb=el("div",{});
   const desenhaReemb=()=>{
-    if(t.reembolso>0)return troca(reemb,el("p",{class:"mut",text:`Volta ${brl(t.reembolso)}: só ${brl(t.valor-t.reembolso)} conta no seu mês.`}),
+    if(t.reembolso>0)return troca(reemb,el("p",{class:"mut",text:`Volta ${brl(t.reembolso)}${t.reembolso_quem?" de "+t.reembolso_quem:""}: só ${brl(t.valor-t.reembolso)} conta no seu mês.`}),
+      bt("Ver reembolsos",()=>reembolsos()),
       bt("Não vai mais voltar",async()=>{await api("/api/reembolso",{id:t.id,valor:0});await feito("Reembolso desmarcado.")}));
     troca(reemb,bt("Vai ser reembolsado",()=>{
       const inp=el("input",{type:"text",inputmode:"decimal",value:t.valor.toFixed(2).replace(".",","),"aria-label":"Quanto volta",style:"max-width:130px"});
+      const quem=el("input",{type:"text",placeholder:"De quem? (ex.: Paulo, empresa)","aria-label":"De quem volta",style:"max-width:200px"});
       troca(reemb,el("p",{class:"mut",text:"Quanto vai voltar? (paguei por alguém, a empresa devolve, rachou a conta)"}),
-        el("div",{class:"linha",style:"display:flex;gap:8px;align-items:center;margin-top:6px"},el("span",{text:"R$"}),inp,
+        el("div",{class:"linha",style:"display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap"},el("span",{text:"R$"}),inp,quem,
           el("button",{class:"btn pri sm",onclick:()=>tentar(async()=>{const v=Number(inp.value.replace(/\./g,"").replace(",","."));
-            await api("/api/reembolso",{id:t.id,valor:v});await feito(`Marcado: volta ${brl(v)}. Só ${brl(Math.max(t.valor-v,0))} conta no seu gasto.`)})},"Salvar")));
+            await api("/api/reembolso",{id:t.id,valor:v,quem:quem.value});await feito(`Marcado: volta ${brl(v)}. Só ${brl(Math.max(t.valor-v,0))} conta no seu gasto.`)})},"Salvar")));
       inp.focus();inp.select()}))};
   desenhaReemb();
   // gasto: dentro de um previsto
@@ -2160,7 +2164,49 @@ function gerirCategorias(substituir){
   folha("Categorias",el("p",{class:"folha-sec",style:"margin-top:0",text:"Nova categoria"}),nova.el,lista)}
 $("gerirCats").onclick=()=>gerirCategorias();
 // ---------- encontro de contas: uma entrada (reembolso, adiantamento) abatendo os gastos que ela paga ----------
-$("abrirEncontro").onclick=()=>encontroContas();
+$("abrirEncontro").onclick=()=>reembolsos();
+// ---------- reembolsos: um lugar só para o dinheiro que tem que voltar ----------
+// a receber (gastos marcados), chegou e pode ser (Pix que bate com quem deve ou com o valor), recebidos (90 dias).
+// Dividir uma entrada entre vários gastos (adiantamento, "500 para os almoços") fica como opção dentro da entrada.
+async function reembolsos(){
+  const corpo=el("div",{});
+  const nm=d=>d.split("|").pop().trim();
+  const recarregar=async msg=>{cache.clear();carregar().catch(()=>{});if(msg)avisar(msg);await desenhar()};
+  const bt=(txt,f,cls="btn ghost sm")=>el("button",{class:cls,type:"button",onclick:()=>tentar(f)},txt);
+  async function desenhar(){
+    const r=await api("/api/reembolsos",{});
+    const chegou=s=>el("div",{class:"enc-l",style:"flex-wrap:wrap"},
+      el("div",{style:"min-width:0;flex:1"},el("div",{class:"nm",text:`Chegou ${brl(s.entrada.valor)} · ${nm(s.entrada.descricao)}`}),
+        el("div",{class:"mut",text:`${ddmm(s.entrada.data)} · é a volta de ${s.gastos.map(g=>`${nm(g.descricao)} (${brl(g.falta)})`).join(", ")}?`})),
+      el("div",{class:"acs"},bt("Não é",async()=>{await api("/api/reembolso/nao",{entrada:s.entrada.id});await recarregar()}),
+        bt("É isso",async()=>{await api("/api/reembolso/confirmar",{entrada:s.entrada.id,gastos:s.gastos.map(g=>g.id)});await recarregar("Ligado: essa entrada não conta como renda.")},"btn pri sm")));
+    const aReceber=g=>{const box=el("div",{class:"enc-l",style:"flex-wrap:wrap"});
+      const voltou=async()=>{const c=await api("/api/reembolso/candidatos",{id:g.id});
+        box.append(el("div",{style:"flex-basis:100%;margin-top:6px"},
+          c.length?el("p",{class:"mut",style:"margin:0 0 4px",text:"Qual entrada devolveu?"}):el("p",{class:"mut",style:"margin:0",text:"Não achei uma entrada que caiba. Quando o Pix aparecer, ele cai aqui."}),
+          ...c.map(e=>bt(`${ddmm(e.data)} · ${nm(e.descricao)} · ${brl(e.sobra)}`,async()=>{await api("/api/reembolso/confirmar",{entrada:e.id,gastos:[g.id]});await recarregar("Ligado: o reembolso voltou.")}))))};
+      troca(box,el("div",{style:"min-width:0;flex:1"},el("div",{class:"nm",text:nm(g.descricao)}),
+          el("div",{class:"mut",text:[g.quem?"de "+g.quem:null,`${ddmm(g.data)} (${g.dias===0?"hoje":g.dias===1?"ontem":`há ${g.dias} dias`})`,g.ja_voltou?`já voltou ${brl(g.ja_voltou)}`:null].filter(Boolean).join(" · ")})),
+        el("div",{class:"acs"},el("span",{class:"vl",text:brl(g.reembolso)}),
+          bt("Já voltou",voltou),
+          bt("Não vai voltar",async()=>{await api("/api/reembolso",{id:g.id,valor:g.ja_voltou||0});await recarregar("Pronto: o gasto volta a contar inteiro no seu mês.")})));
+      return box};
+    const recebido=e=>el("button",{type:"button",class:"enc-l",style:"width:100%;text-align:left",onclick:()=>encontroContas(e.id)},
+      el("div",{style:"min-width:0"},el("div",{class:"nm",text:nm(e.descricao)}),
+        el("div",{class:"mut",text:`${ddmm(e.data)} · pagou ${e.gastos.map(g=>nm(g.descricao)).join(", ")}${e.sobra>0.005?` · sobram ${brl(e.sobra)}`:""}`})),
+      el("span",{class:"vl",text:brl(e.valor)}));
+    troca(corpo,
+      el("div",{class:"enc-res"},el("div",{},el("div",{class:"mut",text:"Te devem"}),el("b",{text:brl(r.total_a_receber)})),
+        el("div",{},el("div",{class:"mut",text:"Gastos esperando"}),el("b",{text:String(r.a_receber.length)})),
+        el("div",{},el("div",{class:"mut",text:"Voltou (90 dias)"}),el("b",{text:brl(r.recebidos.reduce((s,e)=>s+e.usado,0))}))),
+      el("p",{class:"mut",text:"Gasto que vai voltar conta só a sua parte no mês. Para marcar, abra o gasto em Gastos e toque em \"Vai ser reembolsado\" (ou peça no chat)."}),
+      ...(r.chegou.length?[el("p",{class:"folha-sec",text:"Chegou e pode ser reembolso"}),el("div",{},...r.chegou.map(chegou))]:[]),
+      el("p",{class:"folha-sec",text:"A receber"}),
+      r.a_receber.length?el("div",{},...r.a_receber.map(aReceber)):el("p",{class:"mut",text:"Ninguém te deve nada."}),
+      el("p",{class:"folha-sec",text:"Recebidos"}),
+      r.recebidos.length?el("div",{},...r.recebidos.map(recebido)):el("p",{class:"mut",text:"Nenhum reembolso nos últimos 90 dias."}),
+      el("div",{style:"margin-top:14px"},bt("Uma entrada paga vários gastos? Dividir uma entrada",()=>encontroContas())))}
+  folha("Reembolsos",corpo);await desenhar()}
 // ---------- dinheiro com destino (bolsos): previsto de gasto ou entrada com destino, quanto sobra e o que fazer com a sobra ----------
 const diaSem=d=>["dom","seg","ter","qua","qui","sex","sáb"][new Date(d+"T12:00:00Z").getUTCDay()];
 function desenharBolsos(){
@@ -2227,8 +2273,8 @@ async function encontroContas(id){
       el("div",{style:"min-width:0"},el("div",{class:"nm",text:e.descricao.split("|").pop().trim()}),el("div",{class:"mut",text:`${ddmm(e.data)} · ${e.qtd?`cobre ${e.qtd} ${e.qtd===1?"gasto":"gastos"} · sobra ${brl(e.sobra)}`:cap(e.categoria)}`})),
       el("span",{class:"vl",text:brl(e.valor)}));
     const abertas=l.filter(e=>e.qtd),outras=l.filter(e=>!e.qtd);
-    return folha("Encontro de contas",
-      el("p",{class:"mut",style:"margin-top:0",text:"Escolha a entrada (reembolso, adiantamento, Pix de alguém) e vá abatendo os gastos que ela paga. O que ela cobre deixa de contar no seu mês."}),
+    return folha("Dividir uma entrada",
+      el("p",{class:"mut",style:"margin-top:0",text:"Para quando um dinheiro paga vários gastos (adiantamento, \"500 para os almoços\", Pix que cobre o mercado e o Uber). Escolha a entrada e marque o que ela pagou: isso deixa de contar no seu mês."}),
       ...(abertas.length?[el("p",{class:"folha-sec",text:"Em andamento"}),el("div",{},...abertas.map(linha))]:[]),
       el("p",{class:"folha-sec",text:"Entradas dos últimos 60 dias"}),
       outras.length?el("div",{},...outras.map(linha)):el("p",{class:"mut",text:"Nenhuma entrada nos últimos 60 dias."}))}
@@ -2245,12 +2291,12 @@ async function encontroContas(id){
     const candidato=g=>{const box=el("div",{class:"enc-l"});
       const abaterValor=v=>tentar(async()=>{await api("/api/reembolso/abater",{receita:id,despesa:g.id,valor:v});recarregarFundo();await desenhar()});
       const parcial=()=>{const inp=el("input",{type:"text",inputmode:"decimal",value:Math.min(g.livre,e.sobra).toFixed(2).replace(".",","),"aria-label":"Quanto abater"});
-        box.append(el("div",{class:"painel"},el("span",{text:"R$"}),inp,el("button",{class:"btn pri sm",type:"button",onclick:()=>abaterValor(Number(inp.value.replace(/\./g,"").replace(",",".")))},"Abater")));inp.focus();inp.select()};
+        box.append(el("div",{class:"painel"},el("span",{text:"R$"}),inp,el("button",{class:"btn pri sm",type:"button",onclick:()=>abaterValor(Number(inp.value.replace(/\./g,"").replace(",",".")))},"Usar")));inp.focus();inp.select()};
       troca(box,el("div",{style:"min-width:0"},el("div",{class:"nm",text:g.descricao.split("|").pop().trim()}),
           el("div",{class:"mut",text:`${ddmm(g.data)} · ${cap(g.categoria)}${g.livre<g.valor-0.005?` · falta ${brl(g.livre)} de ${brl(g.valor)}`:""}${g.marcado?" · marcado para reembolso":""}`})),
         el("div",{class:"acs"},el("span",{class:"vl",text:brl(g.livre)}),
-          el("button",{class:"btn ghost sm",type:"button",title:"Abater outro valor","aria-label":"Abater parte de "+g.descricao,onclick:parcial},"Parte"),
-          el("button",{class:"btn pri sm",type:"button",disabled:e.sobra<=0.005?"":null,onclick:()=>abaterValor()},"Abater")));
+          el("button",{class:"btn ghost sm",type:"button",title:"Usar só uma parte","aria-label":"Usar parte em "+g.descricao,onclick:parcial},"Outro valor"),
+          el("button",{class:"btn pri sm",type:"button",disabled:e.sobra<=0.005?"":null,onclick:()=>abaterValor()},"Usar")));
       return box};
     const q=norm(filtro);
     const cands=r.candidatos.filter(g=>(!soMarcados||g.marcado)&&(!q||norm(g.descricao+" "+g.categoria).includes(q)));
@@ -2261,17 +2307,17 @@ async function encontroContas(id){
     troca(corpo,
       el("p",{class:"mut",style:"margin-top:0",text:`${ddmm(e.data)} · ${e.descricao}`}),
       el("div",{class:"enc-res"},el("div",{},el("div",{class:"mut",text:"Entrada"}),el("b",{text:brl(e.valor)})),
-        el("div",{},el("div",{class:"mut",text:"Já abatido"}),el("b",{text:brl(e.usado)})),
+        el("div",{},el("div",{class:"mut",text:"Já usado"}),el("b",{text:brl(e.usado)})),
         el("div",{},el("div",{class:"mut",text:e.sobra<0?"Passou":"Sobra"}),el("b",{text:brl(Math.abs(e.sobra))}))),
       el("div",{class:"enc-barra",role:"progressbar","aria-valuenow":String(Math.round(pct)),"aria-valuemin":"0","aria-valuemax":"100","aria-label":"Quanto da entrada já foi usado"},el("i",{style:`width:${pct}%`})),
       acoesBolso(id,e),
-      el("p",{class:"folha-sec",text:r.abatidos.length?`Abatidos (${r.abatidos.length})`:"Abatidos"}),
-      r.abatidos.length?el("div",{},...r.abatidos.map(abatido)):el("p",{class:"mut",text:"Nenhum gasto ainda. Toque em Abater nos gastos abaixo."}),
+      el("p",{class:"folha-sec",text:r.abatidos.length?`Pagou (${r.abatidos.length})`:"Pagou"}),
+      r.abatidos.length?el("div",{},...r.abatidos.map(abatido)):el("p",{class:"mut",text:"Nenhum gasto ainda. Toque em Usar nos gastos abaixo."}),
       el("p",{class:"folha-sec",text:"Gastos que ela pode pagar"}),busca,marc,
       ...(depois.length?[el("p",{class:"mut",style:"margin:10px 0 0",text:"Depois da entrada"}),el("div",{},...depois.map(candidato))]:[]),
       ...(antes.length?[el("p",{class:"mut",style:"margin:10px 0 0",text:"Antes da entrada"}),el("div",{},...antes.map(candidato))]:[]),
       cands.length?null:el("p",{class:"mut",text:q||soMarcados?"Nada com esse filtro.":"Nenhum gasto em aberto 30 dias antes ou depois dessa entrada."}))}
-  folha("Encontro de contas",corpo);
+  folha("Dividir a entrada",corpo);
   await desenhar()}
 
 // ---------- conversa com o assessor ----------
