@@ -1315,7 +1315,9 @@ function inicio(){
   else{$("contasTotal").textContent="Total "+brl(ctasB.filter(c=>c.tipo!=="BENEFICIO").reduce((t,c)=>t+(c.saldo||0),0));
     troca($("saldos"),el("div",{class:"ctas"},...ctasB.map(c=>clicavel(el("div",{class:"cta",style:"--cor:"+corConta(c.nome).cor},
       el("div",{class:"cab"},selo(c.nome),el("div",{},nomeConta(c.nome),atualizado(c.atualizado))),
-      el("div",{class:"saldo",style:c.saldo<0?"color:var(--bad)":"",text:c.saldo==null?"—":brl(c.saldo)})),"Ver extrato da conta",()=>abrirExtrato(c)))),
+      el("div",{class:"saldo",style:c.saldo<0?"color:var(--bad)":"",text:c.saldo==null?"—":brl(c.saldo)}),
+      // pago por comprovante depois da última sincronização: o banco ainda não descontou
+      c.pendente?el("small",{class:"mut",style:"display:block",text:`banco mostra ${brl(c.saldo_banco)}; ${c.pendente<0?"já tirei "+brl(-c.pendente)+" pago depois":"somei "+brl(c.pendente)}`}):null),"Ver extrato da conta",()=>abrirExtrato(c)))),
       (()=>{const p=previstoFim();return el("button",{class:"env",style:"display:block;width:100%;text-align:left;margin-top:12px",onclick:explicarPrevisto},
         el("div",{class:"l"},el("b",{text:"Previsto em "+ddmm(p.fim)+" ›"}),el("span",{class:"resta",style:`color:var(--${p.v<0?"bad":"good"})`},p.v<0?"faltam ":"",dinheiro(Math.abs(p.v)))))})(),
       // investimentos ficam à parte: não entram no total das contas

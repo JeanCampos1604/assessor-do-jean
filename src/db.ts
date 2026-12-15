@@ -254,3 +254,21 @@ if (getParam("regras_v2") !== "1") {
     for (const t of tx) if (t.categoria === r.categoria && chaveDescricao(t.descricao) === r.chave) ins.run(chaveRegra(t.descricao), r.categoria);
   setParam("regras_v2", "1");
 }
+
+/**
+ * Contas com o saldo de agora: o do banco vem da última sincronização, e o que foi lançado depois dela por comprovante
+ * (origem print, na própria conta) ainda não está nele. saldo = do banco menos esses pagamentos; saldo_banco e
+ * pendente mostram a conta. Quando a sincronização trouxer o lançamento, o do comprovante some e o saldo novo já o tem.
+ */
+export function contasComSaldo() {
+  const l = db
+    .prepare(
+      `SELECT c.*, CASE WHEN c.tipo = 'BANK' THEN coalesce((SELECT sum(CASE WHEN t.tipo = 'despesa' THEN -t.valor ELSE t.valor END) FROM transacoes t
+         WHERE t.conta_id = c.id AND t.origem = 'print' AND t.criado_em > datetime(c.atualizado)), 0) ELSE 0 END pendente
+       FROM contas c ORDER BY c.nome`,
+    )
+    .all() as { saldo: number | null; pendente: number }[];
+  return l.map((c) =>
+    c.pendente && c.saldo != null ? { ...c, saldo_banco: c.saldo, saldo: Math.round((c.saldo + c.pendente) * 100) / 100 } : { ...c, pendente: 0 },
+  );
+}

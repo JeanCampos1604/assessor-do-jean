@@ -1,7 +1,7 @@
 // Ferramentas financeiras que o chat do painel pode pedir. Cada uma = schema JSON + função executora.
 // O modelo só devolve JSON pedindo a ferramenta; quem valida e executa é o servidor (chat.ts).
 // Para criar uma capacidade nova, adicione uma entrada aqui.
-import { db } from "./db.ts";
+import { contasComSaldo, db } from "./db.ts";
 import { aprender } from "./categorizacao.ts";
 import { categoriaExiste, categoriasFora, criarCategoria, listarCategorias, nomesCategorias } from "./categorias.ts";
 import * as plano from "./planejamento.ts";
@@ -199,7 +199,8 @@ export const ferramentas: Ferramenta[] = [
     description: "Saldo das contas, limites dos cartões e investimentos, conforme a última sincronização.",
     input_schema: () => ({ type: "object", properties: {} }),
     exec: () => ({
-      contas: db.prepare("SELECT nome, tipo, saldo, limite, disponivel, atualizado FROM contas ORDER BY nome").all(),
+      // saldo já desconta o que foi pago por comprovante depois da sincronização (pendente; saldo_banco é o do banco)
+      contas: contasComSaldo().map(({ nome, tipo, saldo, limite, disponivel, atualizado, pendente, saldo_banco }: any) => ({ nome, tipo, saldo, limite, disponivel, atualizado, pendente, saldo_banco })),
       investimentos: db.prepare("SELECT nome, saldo, atualizado FROM investimentos ORDER BY saldo DESC").all(),
     }),
   },

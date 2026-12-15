@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage } from "node:http";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { statSync } from "node:fs";
-import { db, getParam, setParam } from "./db.ts";
+import { contasComSaldo, db, getParam, setParam } from "./db.ts";
 import { alterarGrupo, categoriaExiste, categoriasFora, criarCategoria, listarCategorias, PENDENTE, removerCategoria, renomearCategoria } from "./categorias.ts";
 import { andamento, confirmar, conversar, conversarComImagem, limparConversa, listarConversa } from "./chat.ts";
 import { aprenderDetalhado, desaprender } from "./categorizacao.ts";
@@ -48,7 +48,7 @@ function dados(mes: string) {
     )
     .all();
   return {
-    contas: db.prepare("SELECT * FROM contas ORDER BY nome").all(),
+    contas: contasComSaldo(),
     sincronizado: getParam("ultima_sincronizacao") ?? null,
     // muda quando a página é atualizada: o app aberto no celular se recarrega sozinho
     versao: String(statSync(new URL("../web/painel.html", import.meta.url)).mtimeMs),
