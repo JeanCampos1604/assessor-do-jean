@@ -7,6 +7,7 @@ import { db } from "./db.ts";
 import { perguntarJson } from "./claude-code.ts";
 import { categoriaPorRegra, classificarPendentes, PENDENTE } from "./categorizacao.ts";
 import { agoraLocal, brl, log, somaDias } from "./util.ts";
+import { pagaPeloNome } from "./planejamento.ts";
 
 const TIPOS = ["image/jpeg", "image/png", "image/webp"];
 const MAX_BYTES = 4 * 1024 * 1024;
@@ -153,6 +154,30 @@ export function saldoQueMuda(s: SaldoPrint | null) {
   if (!s) return null;
   const c = db.prepare("SELECT saldo FROM contas WHERE nome = ?").get(s.conta) as { saldo: number } | undefined;
   return c && Math.abs(c.saldo - s.valor) >= 0.005 ? s : null;
+}
+
+/**
+ * Comprovante de conta paga: lança já o pagamento numa conta do banco (origem print), para aparecer no mês antes da
+ * sincronização. Quando o banco trouxer o mesmo valor (até 4 dias depois), o do banco entra no lugar
+ * (encontrarNotificacoes), então não duplica. Sem conta do banco no comprovante não lança: ficaria em dobro.
+ * A categoria vem da conta fixa de quem recebeu (aluguel: moradia).
+ */
+export function lancarComprovante(itens: ItemPrint[]) {
+  const lista = contas();
+  const doBanco = (i: ItemPrint) => {
+    const c = lista.find((x) => x.nome === i.conta);
+    return !!c && !c.id.startsWith("caju-");
+  };
+  const pagos = itens.filter((i) => i.tipo === "despesa" && !i.repetido);
+  const lancar = pagos.filter(doBanco);
+  const semConta = pagos.filter((i) => !doBanco(i));
+  if (lancar.length) lancarDoPrint(lancar);
+  const fixas = db.prepare("SELECT nome, valor, categoria FROM despesas_fixas WHERE ativa = 1").all() as { nome: string; valor: number; categoria: string }[];
+  for (const i of lancar) {
+    const f = fixas.find((x) => pagaPeloNome(x, i));
+    if (f) db.prepare("UPDATE transacoes SET categoria = ? WHERE external_id = ?").run(f.categoria, idPrint(i));
+  }
+  return { lancados: lancar, sem_conta: semConta, ja_lancados: itens.filter((i) => i.repetido) };
 }
 
 /** Executado só pelo botão Confirmar do chat. Não duplica: cada lançamento tem um id próprio. */
