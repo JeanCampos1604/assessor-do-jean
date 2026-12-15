@@ -69,7 +69,7 @@ export function ehPagamentoDeFixa<F extends { nome: string; valor: number; chave
 }
 
 const fixasAtivas = () =>
-  db.prepare("SELECT nome, valor, chave, categoria FROM despesas_fixas WHERE ativa = 1").all() as { nome: string; valor: number; chave: string | null; categoria: string }[];
+  db.prepare("SELECT id, nome, valor, chave, categoria FROM despesas_fixas WHERE ativa = 1").all() as { id: number; nome: string; valor: number; chave: string | null; categoria: string }[];
 
 export function listarFixas() {
   const fixas = db
@@ -84,7 +84,13 @@ export function listarFixas() {
   return {
     total: brl(total),
     total_num: total,
-    itens: fixas.map((f) => ({ ...f, pago_este_mes: (f.chave ? pagasChaves.has(f.chave) : false) || doMes.some((t) => !t.cartao && pagaPeloNome(f, t)) })),
+    itens: fixas.map((f) => ({
+      ...f,
+      pago_este_mes:
+        (f.chave ? pagasChaves.has(f.chave) : false) ||
+        doMes.some((t) => !t.cartao && pagaPeloNome(f, t)) ||
+        !!db.prepare("SELECT 1 FROM pagos WHERE ref = ? AND mes = ?").get(`fixa:${f.id}`, inicio.slice(0, 7)),
+    })),
   };
 }
 
@@ -314,13 +320,17 @@ export function quantoPossoGastar(categoria?: string, mesRef?: string) {
   // parcela de compra antiga é compromisso com data para acabar, não gasto novo do envelope
   const parcelas = idsDeParcelas(inicio.slice(0, 7));
   const fixaPaga = new Map<string, number>();
+  const fixasComLancamento = new Set<number>();
   const fixaDoMes = new Map<string, number>();
   for (const f of fixas) fixaDoMes.set(f.categoria, (fixaDoMes.get(f.categoria) ?? 0) + f.valor);
   for (const t of tx) {
     // conta fixa já está no total das fixas: aqui contaria duas vezes (inclusive quando a notificação a descreve diferente)
     const deFixa = t.tipo === "despesa" ? ehPagamentoDeFixa({ descricao: t.descricao, valor: t.valor, cartao: !!t.cartao }, fixas) : fixas.find((f) => f.chave === chaveDescricao(t.descricao));
     // o que já saiu das contas fixas fica na categoria da fixa (moradia: aluguel com água e luz, internet)
-    if (deFixa && t.tipo === "despesa") fixaPaga.set(deFixa.categoria, (fixaPaga.get(deFixa.categoria) ?? 0) + t.valor);
+    if (deFixa && t.tipo === "despesa") {
+      fixaPaga.set(deFixa.categoria, (fixaPaga.get(deFixa.categoria) ?? 0) + t.valor);
+      fixasComLancamento.add(deFixa.id);
+    }
     if (FORA_DO_CONSUMO.includes(t.categoria) || deFixa || parcelas.has(t.id)) continue;
     // estorno de compra abate o gasto da própria categoria; reembolso já foi descontado no gasto que ele devolve
     if (t.tipo === "receita" && (!deGasto.has(t.categoria) || t.reembolso_de != null)) continue;
@@ -333,6 +343,11 @@ export function quantoPossoGastar(categoria?: string, mesRef?: string) {
 
   // gasto previsto (aniversário, viagem) fica reservado na categoria até a compra de verdade ser ligada a ele
   const mes = inicio.slice(0, 7);
+  // marcada como paga na Agenda e o banco ainda não trouxe o lançamento (o aluguel pago hoje cedo): já conta como pago,
+  // pelo valor da fixa; quando o lançamento chegar, ele é reconhecido acima e entra o valor real no lugar
+  for (const f of fixas)
+    if (!fixasComLancamento.has(f.id) && db.prepare("SELECT 1 FROM pagos WHERE ref = ? AND mes = ?").get(`fixa:${f.id}`, mes))
+      fixaPaga.set(f.categoria, (fixaPaga.get(f.categoria) ?? 0) + f.valor);
   const ligados = new Set((db.prepare("SELECT ref FROM pagos WHERE mes = ?").all(mes) as { ref: string }[]).map((r) => r.ref));
   const previstos = previstosDoMes(mes)
     .filter((p) => p.tipo === "despesa" && p.valor > 0 && !ligados.has(`previsto:${p.id}`))
