@@ -263,6 +263,19 @@ export const ferramentas: Ferramenta[] = [
     exec: (i) => caixa.salvarPrevisto(i),
   },
   {
+    name: "marcar_conta_paga",
+    rotulo: "Deu baixa na conta",
+    escreve: true,
+    description:
+      "Marca (ou desmarca, pago=false) uma conta do calendário como paga no mês: conta fixa (ref fixa:ID), previsto (previsto:ID) ou fatura (fatura:ID); a ref vem de ver_calendario. Use para comprovante de pagamento ou 'já paguei o aluguel' quando o banco ainda não trouxe o lançamento. A conta já conta como paga na categoria e na agenda; quando o lançamento do banco chegar, ele entra no lugar.",
+    input_schema: () => ({
+      type: "object",
+      properties: { ref: { type: "string", pattern: "^(fixa|previsto|fatura):[\\w-]+$" }, mes: { type: "string", pattern: "^\\d{4}-\\d{2}$" }, pago: { type: "boolean" } },
+      required: ["ref"],
+    }),
+    exec: (i) => caixa.marcarPago({ ref: i.ref, mes: i.mes ?? agoraLocal().data.slice(0, 7), pago: i.pago !== false }),
+  },
+  {
     name: "listar_previstos",
     rotulo: "Viu os previstos",
     description:
