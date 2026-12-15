@@ -226,6 +226,11 @@ main[aria-busy=true] section{opacity:.55;transition:opacity .2s}
 .trilho{height:8px;border-radius:99px;background:var(--surface-3);overflow:hidden;position:relative}
 .trilho i{display:block;height:100%;border-radius:99px;background:var(--good)}
 .trilho i.warn{background:var(--warn)}.trilho i.bad{background:var(--bad)}
+/* envelope com contas fixas: a barra é o custo do mês; a parte das fixas (tracejada até pagar) e a do dia a dia */
+.trilho.duplo{display:flex;gap:3px;background:transparent;overflow:visible}
+.trilho.duplo>span{position:relative;height:100%;border-radius:99px;overflow:hidden;background:var(--surface-3)}
+.trilho.duplo>span.fx{background:repeating-linear-gradient(135deg,var(--surface-3) 0 5px,transparent 5px 9px);box-shadow:inset 0 0 0 1px var(--surface-3)}
+.trilho.duplo>span>i{position:absolute;left:0;top:0;bottom:0;height:auto}.trilho.duplo>span.fx i{background:var(--s1)}.trilho.duplo>span.dd{min-width:22px}
 
 /* contas, cartões */
 .lconta{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--bd)}
@@ -1252,9 +1257,16 @@ function inicio(){
         el("span",{class:c.resta<0?"neg":""},(c.fixas?"dia a dia: ":"")+(c.resta<0?"passou "+brl(-c.resta):"tem "+brl(c.resta)),
           // gasto de todo dia: o ritmo até o fim do mês, discreto embaixo do valor
           DIARIOS.includes(c.categoria)&&c.resta>0?el("small",{class:"dia",text:brl(c.resta/v.dias_restantes)+"/dia"}):null)),
-      el("div",{class:"trilho"},el("i",{class:c.uso_pct>=100?"bad":c.uso_pct>=80?"warn":"",style:`width:${Math.min(c.uso_pct,100)}%`})),
+      c.fixas?barraDupla(c):el("div",{class:"trilho"},el("i",{class:c.uso_pct>=100?"bad":c.uso_pct>=80?"warn":"",style:`width:${Math.min(c.uso_pct,100)}%`})),
       // o limite é só o variável; a categoria também paga as contas fixas dela (moradia: aluguel, internet)
       c.fixas?el("small",{class:"mut",style:"display:block;margin-top:4px",text:fixasTxt(c)}):null);
+    // categoria só com contas fixas (educação: faculdade): envelope para ver o custo real, fora do livre para gastar
+    const envFixas=c=>{const falta=Math.max(c.fixas-c.fixas_pagas,0);
+      return el("button",{class:"envc",onclick:()=>explicarCategoria(c.categoria)},
+        el("div",{class:"l"},el("b",{text:cap(c.categoria)}),el("span",{class:"mut",style:"font-weight:600",text:falta<0.01?"paga":"falta pagar "+brl(falta)})),
+        barraDupla({...c,limite:0,gasto:0,uso_pct:0}),
+        el("small",{class:"mut",style:"display:block;margin-top:4px",text:`só contas fixas · ${brl(c.fixas_pagas)} de ${brl(c.fixas)} pagos`+(c.gasto?` · fora delas ${brl(c.gasto)}`:"")}))};
+    const todos=[...cs.map(c=>({c,t:c.limite+(c.fixas||0),f:env})),...(v.so_fixas||[]).map(c=>({c,t:c.fixas,f:envFixas}))].sort((a,b)=>b.t-a.t);
     troca($("inLivre"),
       el("button",{class:"livre-bt",onclick:explicarEnvelopes},
         el("small",{class:"livre-rot",text:l>=0?"Livre para gastar este mês":"Passou do que dá para gastar"}),
@@ -1262,8 +1274,8 @@ function inicio(){
         el("p",{class:"mut",text:l>0?`${brl(v.por_dia)} por dia · faltam ${v.dias_restantes} dias`:"Segure os gastos até o mês virar"}),
         el("span",{class:"ver",text:"Entender este número ›"})),
       v.sem_destino<0?el("div",{class:"aviso"},ico("alerta"),el("span",{text:`O que entra este mês não cobre o plano: faltam ${brl(-v.sem_destino)}. Já tirei do livre.`})):null,
-      el("div",{style:"margin-top:14px"},...cs.slice(0,CATS_TODAS?99:5).map(env),
-        cs.length>5?el("button",{class:"link",style:"margin:4px 0 6px",onclick:()=>{CATS_TODAS=!CATS_TODAS;inicio()}},CATS_TODAS?"Mostrar menos":`Ver todas (${cs.length})`):null,
+      el("div",{style:"margin-top:14px"},...todos.slice(0,CATS_TODAS?99:5).map(x=>x.f(x.c)),
+        todos.length>5?el("button",{class:"link",style:"margin:4px 0 6px",onclick:()=>{CATS_TODAS=!CATS_TODAS;inicio()}},CATS_TODAS?"Mostrar menos":`Ver todas (${todos.length})`):null,
         el("button",{class:"envc",onclick:explicarGuardar},
           el("div",{class:"l"},el("b",{text:"Guardado"}),el("span",{style:`color:var(--${g.guardado>=g.a_guardar?"good":"tx"})`,text:`${brl(g.guardado)} de ${brl(g.a_guardar)}`})),
           el("div",{class:"trilho"},el("i",{style:`width:${Math.max(pctG,0)}%;background:var(--good)`})))))}
@@ -1478,6 +1490,11 @@ function cajuDia(cat,r,dias){const cj=D.envelopes?.categorias.find(x=>x.categori
 // custo real da categoria: contas fixas dela (moradia: aluguel, internet) + o limite do dia a dia
 const fixasTxt=c=>`${brl(c.gasto+c.fixas_pagas)} de ${brl(c.fixas+c.limite)} no mês · fixas ${brl(c.fixas)}${c.fixas_pagas?` (pago ${brl(c.fixas_pagas)})`:""} + dia a dia ${brl(c.limite)}`;
 const fixasDaCat=cat=>(D.fixas||[]).filter(f=>f.categoria===cat).reduce((s,f)=>s+f.valor,0);
+// barra do custo do mês: fixas (cheia conforme pagas) + dia a dia (cheia conforme gasto), na proporção de cada uma
+function barraDupla(c){const tot=c.fixas+c.limite||1,pf=Math.min(c.fixas_pagas/(c.fixas||1),1)*100,pd=c.limite?Math.min(c.gasto/c.limite,1)*100:0;
+  return el("div",{class:"trilho duplo","aria-hidden":"true"},
+    el("span",{class:"fx",style:`flex:${c.fixas/tot}`},el("i",{style:`width:${pf}%`})),
+    c.limite?el("span",{class:"dd",style:`flex:${c.limite/tot}`},el("i",{class:c.uso_pct>=100?"bad":c.uso_pct>=80?"warn":"",style:`width:${pd}%`})):null)}
 function explicarCategoria(cat){const s=sit(),c=s?.categorias.find(x=>x.categoria===cat),semLim=s?.gastos_sem_limite?.find(x=>x.categoria===cat);
   const l=c||semLim?txDe((c||semLim).ids||[]):D.transacoes.filter(t=>noGasto(t)&&t.categoria===cat).sort((a,b)=>b.data.localeCompare(a.data));
   const g=somaLiq(l),dev=l.filter(devolve).length,botoes=el("div",{class:"ex-botoes"},el("button",{class:"btn sm",onclick:()=>{fecharFolha();setTimeout(()=>verCategoria(cat),60)}},"Ver em Gastos"),

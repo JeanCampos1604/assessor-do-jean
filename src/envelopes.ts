@@ -94,6 +94,8 @@ export function envelopesDoMes() {
       fixas: c.fixas_num,
       fixas_pagas: c.fixas_pagas_num,
     })),
+    // envelopes só de contas fixas (sem limite de dia a dia): aparecem na lista, fora das somas acima
+    so_fixas: s.so_fixas.map((c) => ({ categoria: c.categoria, fixas: c.fixas_num, fixas_pagas: c.fixas_pagas_num, gasto: c.gasto_num, ids: c.ids })),
   };
 }
 

@@ -398,5 +398,16 @@ export function quantoPossoGastar(categoria?: string, mesRef?: string) {
     previstos,
     categorias: linhas,
     gastos_sem_limite: semOrc.map(([c, v]) => ({ categoria: c, gasto: brl(v), gasto_num: Math.round(v * 100) / 100, ids: ids.get(c) ?? [] })),
+    // categorias sem limite de dia a dia mas com contas fixas (educação: faculdade; assinaturas): só para mostrar,
+    // não entram em limites nem no livre (as fixas já estão reservadas no total das fixas)
+    so_fixas: [...fixaDoMes.entries()]
+      .filter(([c]) => !orc.some((o) => o.categoria === c) && (!categoria || c === categoria.toLowerCase()))
+      .map(([c, v]) => ({
+        categoria: c,
+        fixas_num: Math.round(v * 100) / 100,
+        fixas_pagas_num: Math.round((fixaPaga.get(c) ?? 0) * 100) / 100,
+        gasto_num: Math.round((gasto.get(c) ?? 0) * 100) / 100,
+        ids: ids.get(c) ?? [],
+      })),
   };
 }
