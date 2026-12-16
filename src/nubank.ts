@@ -154,6 +154,33 @@ function doBanco(tipo: string, valor: number, data: string, ids: string[]) {
     .get(...ids, tipo, valor, data, data, data) as { id: number; external_id: string; categoria: string; descricao: string; valor: number; data: string; conta_id: string } | undefined;
 }
 
+/** lançamento de comprovante (print) numa conta do Nubank com o mesmo tipo e valor, de até 4 dias antes ou 2 depois */
+function doComprovante(tipo: string, valor: number, data: string, ids: string[]) {
+  if (!ids.length) return undefined;
+  return db
+    .prepare(
+      `SELECT id FROM transacoes WHERE origem = 'print' AND conta_id IN (${ids.map(() => "?").join(",")}) AND tipo = ? AND abs(valor - ?) < 0.005
+       AND data BETWEEN date(?, '-4 day') AND date(?, '+2 day') LIMIT 1`,
+    )
+    .get(...ids, tipo, valor, data, data) as { id: number } | undefined;
+}
+
+/**
+ * O pagamento de um comprovante já está no app? Lançamento do banco ainda não usado na mesma conta, ou notificação do
+ * Nubank quando a conta é do Nubank: mesmo tipo e valor, data de até 2 dias antes a 4 depois.
+ */
+export function jaLancadoPorOutraVia(tipo: string, valor: number, data: string, contaId: string) {
+  const banco = doBanco(tipo, valor, data, [contaId]);
+  if (banco) return { id: banco.id };
+  if (!contasNubank().ids.includes(contaId)) return undefined;
+  return db
+    .prepare(
+      `SELECT id FROM transacoes WHERE origem = 'notificacao' AND conta_id = ? AND tipo = ? AND abs(valor - ?) < 0.005
+       AND data BETWEEN date(?, '-2 day') AND date(?, '+4 day') LIMIT 1`,
+    )
+    .get(CONTA_NOTIF, tipo, valor, data, data) as { id: number } | undefined;
+}
+
 /** Atalho do iPhone: grava o lançamento na hora. Devolve o que foi lido, para o aviso. */
 export async function receberNotificacaoNubank(titulo: string, texto: string, dataBruta: string) {
   const bol = lerBoletoNubank(titulo, texto);
@@ -167,6 +194,8 @@ export async function receberNotificacaoNubank(titulo: string, texto: string, da
   const c = contasNubank();
   // já chegou pelo banco antes do Atalho: nada a fazer
   if (doBanco(l.tipo, l.valor, data, c.ids)) return { lancada: false as const, ja_no_banco: true };
+  // comprovante do mesmo pagamento já lançado pelo chat (origem print numa conta do Nubank): não lança de novo
+  if (doComprovante(l.tipo, l.valor, data, c.ids)) return { lancada: false as const, ja_no_banco: true };
   // a mesma notificação mandada duas vezes não duplica (o Atalho manda a hora junto quando tem)
   const id = "notif:" + createHash("sha256").update(`${titulo}|${texto}|${dataBruta.slice(0, 16) || data}`).digest("hex").slice(0, 24);
   const conta = (l.cartao ? c.cartao?.nome : c.conta?.nome) ?? "Nubank";

@@ -8,6 +8,7 @@ import { perguntarJson } from "./claude-code.ts";
 import { categoriaPorRegra, classificarPendentes, PENDENTE } from "./categorizacao.ts";
 import { agoraLocal, brl, log, somaDias } from "./util.ts";
 import { pagaPeloNome } from "./planejamento.ts";
+import { jaLancadoPorOutraVia } from "./nubank.ts";
 
 const TIPOS = ["image/jpeg", "image/png", "image/webp"];
 const MAX_BYTES = 4 * 1024 * 1024;
@@ -169,15 +170,25 @@ export function lancarComprovante(itens: ItemPrint[]) {
     return !!c && !c.id.startsWith("caju-");
   };
   const pagos = itens.filter((i) => i.tipo === "despesa" && !i.repetido);
-  const lancar = pagos.filter(doBanco);
   const semConta = pagos.filter((i) => !doBanco(i));
+  // o mesmo pagamento já chegou pelo banco ou pela notificação do Nubank: não lança de novo, só acerta a categoria
+  const outraVia = new Map<ItemPrint, number>();
+  for (const i of pagos.filter(doBanco)) {
+    const t = jaLancadoPorOutraVia(i.tipo, i.valor, i.data, lista.find((x) => x.nome === i.conta)!.id);
+    if (t) outraVia.set(i, t.id);
+  }
+  const lancar = pagos.filter((i) => doBanco(i) && !outraVia.has(i));
   if (lancar.length) lancarDoPrint(lancar);
   const fixas = db.prepare("SELECT nome, valor, categoria FROM despesas_fixas WHERE ativa = 1").all() as { nome: string; valor: number; categoria: string }[];
   for (const i of lancar) {
     const f = fixas.find((x) => pagaPeloNome(x, i));
     if (f) db.prepare("UPDATE transacoes SET categoria = ? WHERE external_id = ?").run(f.categoria, idPrint(i));
   }
-  return { lancados: lancar, sem_conta: semConta, ja_lancados: itens.filter((i) => i.repetido) };
+  for (const [i, id] of outraVia) {
+    const f = fixas.find((x) => pagaPeloNome(x, i));
+    if (f) db.prepare("UPDATE transacoes SET categoria = ? WHERE id = ?").run(f.categoria, id);
+  }
+  return { lancados: lancar, sem_conta: semConta, ja_lancados: [...itens.filter((i) => i.repetido), ...outraVia.keys()] };
 }
 
 /** Executado só pelo botão Confirmar do chat. Não duplica: cada lançamento tem um id próprio. */

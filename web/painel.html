@@ -228,9 +228,9 @@ main[aria-busy=true] section{opacity:.55;transition:opacity .2s}
 .trilho i.warn{background:var(--warn)}.trilho i.bad{background:var(--bad)}
 /* envelope com contas fixas: a barra é o custo do mês; a parte das fixas (tracejada até pagar) e a do dia a dia */
 .trilho.duplo{display:flex;gap:3px;background:transparent;overflow:visible}
-.trilho.duplo>span{position:relative;height:100%;border-radius:99px;overflow:hidden;background:var(--surface-3)}
-.trilho.duplo>span.fx{background:repeating-linear-gradient(135deg,var(--surface-3) 0 5px,transparent 5px 9px);box-shadow:inset 0 0 0 1px var(--surface-3)}
-.trilho.duplo>span>i{position:absolute;left:0;top:0;bottom:0;height:auto}.trilho.duplo>span.fx i{background:var(--s1)}.trilho.duplo>span.dd{min-width:22px}
+.trilho.duplo>span{position:relative;height:100%;padding:0;border:0;box-sizing:border-box;border-radius:99px;overflow:hidden;background:var(--surface-3)}
+.trilho.duplo>span.bfx{background:repeating-linear-gradient(135deg,var(--surface-3) 0 5px,transparent 5px 9px);box-shadow:inset 0 0 0 1px var(--surface-3)}
+.trilho.duplo>span>i{position:absolute;left:0;top:0;bottom:0;height:auto}.trilho.duplo>span.bfx i{background:var(--s1)}.trilho.duplo>span.bdd{min-width:22px}
 
 /* contas, cartões */
 .lconta{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--bd)}
@@ -1493,8 +1493,8 @@ const fixasDaCat=cat=>(D.fixas||[]).filter(f=>f.categoria===cat).reduce((s,f)=>s
 // barra do custo do mês: fixas (cheia conforme pagas) + dia a dia (cheia conforme gasto), na proporção de cada uma
 function barraDupla(c){const tot=c.fixas+c.limite||1,pf=Math.min(c.fixas_pagas/(c.fixas||1),1)*100,pd=c.limite?Math.min(c.gasto/c.limite,1)*100:0;
   return el("div",{class:"trilho duplo","aria-hidden":"true"},
-    el("span",{class:"fx",style:`flex:${c.fixas/tot}`},el("i",{style:`width:${pf}%`})),
-    c.limite?el("span",{class:"dd",style:`flex:${c.limite/tot}`},el("i",{class:c.uso_pct>=100?"bad":c.uso_pct>=80?"warn":"",style:`width:${pd}%`})):null)}
+    el("span",{class:"bfx",style:`flex:${c.fixas/tot}`},el("i",{style:`width:${pf}%`})),
+    c.limite?el("span",{class:"bdd",style:`flex:${c.limite/tot}`},el("i",{class:c.uso_pct>=100?"bad":c.uso_pct>=80?"warn":"",style:`width:${pd}%`})):null)}
 function explicarCategoria(cat){const s=sit(),c=s?.categorias.find(x=>x.categoria===cat),semLim=s?.gastos_sem_limite?.find(x=>x.categoria===cat);
   const l=c||semLim?txDe((c||semLim).ids||[]):D.transacoes.filter(t=>noGasto(t)&&t.categoria===cat).sort((a,b)=>b.data.localeCompare(a.data));
   const g=somaLiq(l),dev=l.filter(devolve).length,botoes=el("div",{class:"ex-botoes"},el("button",{class:"btn sm",onclick:()=>{fecharFolha();setTimeout(()=>verCategoria(cat),60)}},"Ver em Gastos"),

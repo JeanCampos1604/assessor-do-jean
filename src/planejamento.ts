@@ -56,7 +56,8 @@ export function chavesFixas(): Set<string> {
 
 // o banco nem sempre descreve igual ("Pagamento efetuado|VERO S.A." num mês, "VERO S" na notificação): vale também
 // o nome de quem cobra (depois do "|") com valor parecido, de 80% a 150% da fixa (com multa e juros, paga mais)
-const nucleo = (d: string) => chaveDescricao(d.split("|").pop()!).split(" ")[0] ?? "";
+// "Pix para IMOBILIARIA..." (notificação do Nubank) compara pelo nome de quem recebeu, sem o "Pix para"
+const nucleo = (d: string) => chaveDescricao(d.split("|").pop()!.replace(/^\s*(?:pix|transfer[êe]ncia|ted|doc)\s+(?:para|de)\s+/i, "")).split(" ")[0] ?? "";
 export function pagaPeloNome(f: { nome: string; valor: number }, t: { descricao: string; valor: number }) {
   const n = nucleo(f.nome);
   return n.length >= 3 && nucleo(t.descricao) === n && t.valor >= f.valor * 0.8 && t.valor <= f.valor * 1.5;
