@@ -1,7 +1,7 @@
 // Envelopes: todo real que entra no mês ganha uma função (contas fixas, dia a dia por categoria, guardar).
 // A compra no cartão sai do envelope no dia da compra; a fatura é paga com o que os envelopes do mês anterior já separaram.
 // O que sobra sem função vai para guardar, além do mínimo combinado.
-import { db, contasComSaldo, getParam, salarioProjetado, soFechaComHE, cenarioRenda } from "./db.ts";
+import { db, contasComSaldo, dadosDesde, getParam, salarioProjetado, soFechaComHE, cenarioRenda } from "./db.ts";
 import { calendario, debitoMedioAgora, previstosDoMes, somaMes } from "./caixa.ts";
 import { chavesFixas, listarFixas, quantoPossoGastar, variavelMedio } from "./planejamento.ts";
 import { chaveDescricao } from "./db.ts";
@@ -199,7 +199,10 @@ export function diaADiaProjetado(orcamento: { categoria: string; valor_mensal: n
 function cartaoPorDia() {
   const { data: hoje } = agoraLocal();
   const fim = somaDias(`${hoje.slice(0, 7)}-01`, -1);
-  const inicio = `${somaMes(hoje.slice(0, 7), -3)}-01`;
+  // mês com dados incompletos (antes de dados_desde) fica fora
+  const desde = dadosDesde();
+  const ini3 = somaMes(hoje.slice(0, 7), -3);
+  const inicio = `${desde && desde > ini3 && desde < hoje.slice(0, 7) ? desde : ini3}-01`;
   const fixasK = chavesFixas();
   const parcela = /\b\d{1,2}\s*\/\s*\d{1,2}\s*$|\bparc/i;
   const fora = categoriasFora();
@@ -241,5 +244,53 @@ export function reservaParaFrente(hoje: string) {
     .filter((f) => f.sobra + f.guardar.minimo < 0)
     .map((f) => ({ mes: f.mes, valor: r2(-(f.sobra + f.guardar.minimo)) }));
   const livre = r2(caixaFim - fatura - compras - somar(deficits.map((d) => d.valor)));
-  return { saldo, entra, sai, debito, caixa_fim: caixaFim, fatura_mes: prox, fatura, compras_ate_fim: compras, deficits, livre };
+  // o resgate vai pela conta dia a dia (até o dia 15 do mês que vem), não pelo total do mês
+  const dia = saldoDiaADia(`${prox}-15`);
+  return { saldo, entra, sai, debito, caixa_fim: caixaFim, fatura_mes: prox, fatura, compras_ate_fim: compras, deficits, livre, dia_a_dia: dia };
+}
+
+/**
+ * Saldo das contas dia a dia, de hoje até `ate`: entradas e saídas do calendário nas datas delas (salário, aluguel,
+ * fixas, faturas, previstos), o débito do dia a dia espalhado pelos dias e as compras no cartão até o fechamento
+ * somadas à fatura que vence por último. Diz o dia em que o saldo fica negativo e quanto resgatar até lá.
+ */
+export function saldoDiaADia(ate: string) {
+  const { data: hoje } = agoraLocal();
+  const saldo0 = somar(
+    (contasComSaldo() as { tipo?: string; saldo: number | null }[]).filter((c) => c.tipo === "BANK").map((c) => c.saldo ?? 0),
+  );
+  const porDia = new Map<string, { entradas: { nome: string; valor: number }[]; saidas: { nome: string; valor: number }[] }>();
+  const doDia = (d: string) => porDia.get(d) ?? (porDia.set(d, { entradas: [], saidas: [] }), porDia.get(d)!);
+  let fechaUltima = "", venceUltima = "";
+  for (let m = hoje.slice(0, 7); m <= ate.slice(0, 7); m = somaMes(m, 1))
+    for (const e of calendario(m).eventos) {
+      if (e.pago || e.data > ate) continue;
+      const d = e.data < hoje ? hoje : e.data; // atrasado: conta hoje
+      const nome = e.nome.split("|").pop()!.trim();
+      if (e.tipo === "entrada") doDia(d).entradas.push({ nome, valor: e.valor });
+      else doDia(d).saidas.push({ nome, valor: e.valor });
+      const f = e.origem === "fatura" ? /fecha (\d{2})\/(\d{2})/.exec(e.detalhe ?? "") : null;
+      if (f) {
+        const fecha = `${e.data.slice(0, 4)}-${f[2]}-${f[1]}`;
+        if (fecha > fechaUltima) (fechaUltima = fecha), (venceUltima = d);
+      }
+    }
+  // compras no cartão de amanhã até o último fechamento: entram na fatura que vence por último
+  if (fechaUltima > hoje) {
+    const dias = (Date.parse(fechaUltima) - Date.parse(hoje)) / 86_400_000;
+    doDia(venceUltima).saidas.push({ nome: "Compras no cartão até " + fechaUltima.slice(8, 10) + "/" + fechaUltima.slice(5, 7) + " (estimativa)", valor: r2(cartaoPorDia() * dias) });
+  }
+  const debMes = debitoMedioAgora();
+  const dias: { data: string; entradas: { nome: string; valor: number }[]; saidas: { nome: string; valor: number }[]; debito: number; saldo: number }[] = [];
+  let saldo = saldo0, minimo = saldo0, diaMinimo = hoje, negativo: string | null = null;
+  for (let d = hoje; d <= ate; d = somaDias(d, 1)) {
+    const ev = porDia.get(d) ?? { entradas: [], saidas: [] };
+    const nDias = new Date(Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)), 0)).getUTCDate();
+    const debito = r2(debMes / nDias);
+    saldo = r2(saldo + somar(ev.entradas.map((x) => x.valor)) - somar(ev.saidas.map((x) => x.valor)) - debito);
+    dias.push({ data: d, ...ev, debito, saldo });
+    if (saldo < minimo) (minimo = saldo), (diaMinimo = d);
+    if (saldo < 0 && !negativo) negativo = d;
+  }
+  return { saldo_inicial: saldo0, ate, dias, minimo, dia_minimo: diaMinimo, fica_negativo_em: negativo, resgatar: r2(Math.max(-minimo, 0)), resgatar_ate: negativo };
 }

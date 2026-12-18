@@ -1,6 +1,6 @@
 // Visão de caixa: quando o dinheiro realmente sai. Compra no cartão entra no vencimento da fatura,
 // não no dia da compra. Também gera os avisos mostrados ao abrir o app.
-import { db, chaveDescricao, getParam, cenarioRenda, salarioProjetado, salarioSemHE, soFechaComHE } from "./db.ts";
+import { db, chaveDescricao, dadosDesde, getParam, cenarioRenda, salarioProjetado, salarioSemHE, soFechaComHE } from "./db.ts";
 import { categoriaExiste, categoriasFora, PENDENTE } from "./categorias.ts";
 import { pagaPeloNome, quantoPossoGastar, rendaMedia } from "./planejamento.ts";
 import { parcelamentos } from "./parcelas.ts";
@@ -438,7 +438,8 @@ function salarioDoMes(mes: string, hoje: string): Evento | null {
 /** Média mensal do que sai direto da conta (débito e Pix), sem contar as fixas. */
 export const debitoMedioAgora = () => debitoMedio(agoraLocal().data);
 function debitoMedio(hoje: string): number {
-  return debitoPorMes(hoje).reduce((s, m) => s + m.total, 0) / 3;
+  const meses = debitoPorMes(hoje);
+  return meses.length ? meses.reduce((s, m) => s + m.total, 0) / meses.length : 0;
 }
 function debitoPorMes(hoje: string): { mes: string; total: number }[] {
   const fim = somaDias(`${mesDe(hoje)}-01`, -1);
@@ -455,7 +456,9 @@ function debitoPorMes(hoje: string): { mes: string; total: number }[] {
   const meses = [-3, -2, -1].map((n) => ({ mes: somaMes(mesDe(hoje), n), total: 0 }));
   for (const t of tx.filter((t) => !cartoes.has(t.conta_id ?? "") && !fixas.has(chaveDescricao(t.descricao))))
     for (const m of meses) if (t.data.startsWith(m.mes)) m.total = Math.round((m.total + t.valor) * 100) / 100;
-  return meses;
+  // mês com dados incompletos (antes de dados_desde) fica fora da média
+  const desde = dadosDesde();
+  return meses.some((m) => m.mes >= desde) ? meses.filter((m) => m.mes >= desde) : meses;
 }
 
 export const rendaBase = () => salarioProjetado() || rendaMedia();

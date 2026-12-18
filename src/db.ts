@@ -275,6 +275,9 @@ export function contasComSaldo() {
   );
 }
 
+/** primeiro mês com dados completos ('YYYY-MM'): meses antes dele ficam fora das médias */
+export const dadosDesde = () => getParam("dados_desde") ?? "";
+
 // ---------- salário nos meses que ainda não chegaram: com ou sem hora extra ----------
 /** líquido sem hora extra (renda_mensal) */
 export const salarioSemHE = () => Number(getParam("renda_mensal")) || 0;

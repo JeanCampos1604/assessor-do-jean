@@ -1,6 +1,6 @@
 // Planejamento: renda − despesas fixas − meta de poupança = quanto sobra para o variável,
 // distribuído por categoria com base no seu histórico dos últimos meses.
-import { db, chaveDescricao, getParam, setParam } from "./db.ts";
+import { db, chaveDescricao, dadosDesde, getParam, setParam } from "./db.ts";
 import { agoraLocal, brl } from "./util.ts";
 import { categoriaExiste, categoriasFora, PENDENTE } from "./categorias.ts";
 import { previstosDoMes } from "./caixa.ts";
@@ -206,7 +206,10 @@ function catsDeGasto() {
 
 /** Média mensal do gasto VARIÁVEL por categoria (sem as fixas) nos últimos 3 meses fechados. */
 export function variavelMedio(o: { semCaju?: boolean } = {}): Map<string, number> {
-  const meses = mesesFechados(3);
+  // mês com dados incompletos (antes de dados_desde) fica fora; a média divide pelos meses que sobram
+  const desde = dadosDesde();
+  const todos = mesesFechados(3);
+  const meses = todos.filter((m) => m.mes >= desde).length ? todos.filter((m) => m.mes >= desde) : todos;
   const FORA_DO_CONSUMO = foraDoConsumo();
   const fixas = fixasAtivas();
   const tx = db
@@ -215,7 +218,7 @@ export function variavelMedio(o: { semCaju?: boolean } = {}): Map<string, number
        WHERE tipo IN ('despesa', 'receita') AND data BETWEEN ? AND ? AND categoria NOT IN (${FORA_DO_CONSUMO.map(() => "?").join(",")})
        ${o.semCaju ? "AND origem <> 'caju'" : ""}`,
     )
-    .all(meses[0].inicio, meses[2].fim, ...FORA_DO_CONSUMO) as { descricao: string; valor: number; categoria: string; tipo: string; cartao: number }[];
+    .all(meses[0].inicio, meses[meses.length - 1].fim, ...FORA_DO_CONSUMO) as { descricao: string; valor: number; categoria: string; tipo: string; cartao: number }[];
   const soma = new Map<string, number>();
   const deGasto = catsDeGasto();
   const parcela = /\b\d{1,2}\s*\/\s*\d{1,2}\s*$|\bparc/i;
@@ -224,7 +227,7 @@ export function variavelMedio(o: { semCaju?: boolean } = {}): Map<string, number
     if (ehPagamentoDeFixa({ descricao: t.descricao, valor: t.valor, cartao: !!t.cartao }, fixas) || parcela.test(t.descricao)) continue;
     soma.set(t.categoria, (soma.get(t.categoria) ?? 0) + (t.tipo === "receita" ? -t.valor : t.valor));
   }
-  for (const [k, v] of soma) soma.set(k, v / 3);
+  for (const [k, v] of soma) soma.set(k, v / meses.length);
   return soma;
 }
 
