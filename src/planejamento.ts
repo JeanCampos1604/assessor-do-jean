@@ -205,14 +205,15 @@ function catsDeGasto() {
 }
 
 /** Média mensal do gasto VARIÁVEL por categoria (sem as fixas) nos últimos 3 meses fechados. */
-function variavelMedio(): Map<string, number> {
+export function variavelMedio(o: { semCaju?: boolean } = {}): Map<string, number> {
   const meses = mesesFechados(3);
   const FORA_DO_CONSUMO = foraDoConsumo();
   const fixas = fixasAtivas();
   const tx = db
     .prepare(
       `SELECT descricao, valor, categoria, tipo, coalesce((SELECT c.tipo = 'CREDIT' FROM contas c WHERE c.id = transacoes.conta_id), 0) cartao FROM transacoes
-       WHERE tipo IN ('despesa', 'receita') AND data BETWEEN ? AND ? AND categoria NOT IN (${FORA_DO_CONSUMO.map(() => "?").join(",")})`,
+       WHERE tipo IN ('despesa', 'receita') AND data BETWEEN ? AND ? AND categoria NOT IN (${FORA_DO_CONSUMO.map(() => "?").join(",")})
+       ${o.semCaju ? "AND origem <> 'caju'" : ""}`,
     )
     .all(meses[0].inicio, meses[2].fim, ...FORA_DO_CONSUMO) as { descricao: string; valor: number; categoria: string; tipo: string; cartao: number }[];
   const soma = new Map<string, number>();

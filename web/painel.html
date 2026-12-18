@@ -337,6 +337,7 @@ main[aria-busy=true] section{opacity:.55;transition:opacity .2s}
 .pilha i{display:grid;place-items:center;color:#fff;font-size:11.5px;font-style:normal;font-weight:650;min-width:2px;overflow:hidden;white-space:nowrap}
 .aviso{display:flex;gap:10px;padding:12px 14px;border-radius:16px;background:var(--warn-soft);color:var(--tx);font-size:13px;margin-top:10px}
 .aviso svg{color:var(--warn);margin-top:1px}
+.lnk{color:var(--ac);font-weight:600;font-size:13px;padding:0;text-decoration:underline}
 .so-he{display:flex;align-items:center;gap:6px;color:var(--warn);font-size:13px;font-weight:600;margin:2px 0}.so-he svg{width:14px;height:14px;flex:none}
 .seg-he{display:flex;width:100%;margin:2px 0 6px}.seg-he button{flex:1}
 .acoes{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;margin-top:18px}
@@ -1429,10 +1430,24 @@ function explicarEnvelopes(){const v=D.envelopes,e=v.entradas,g=v.guardar,sd=v.s
 function explicarGuardar(){const g=D.envelopes.guardar,falta=Math.max(g.a_guardar-g.guardado,0);
   explicar("Guardar este mês",[
     {rot:"Mínimo combinado",v:g.minimo,f:formGuardar},
-    {s:"+",rot:"O que sobrou sem função",sub:"entradas menos fixas, envelopes e o mínimo",v:Math.max(D.envelopes.sem_destino,0),f:explicarEnvelopes}],
+    {s:"+",rot:"O que sobrou sem função",sub:"entradas menos fixas, envelopes e o mínimo",v:Math.max(D.envelopes.sem_destino,0),f:explicarEnvelopes},
+    ...(g.reserva&&g.plano>g.a_guardar+0.005?[{s:"−",rot:"Reservado para a frente",sub:`fatura de ${nomeMes(g.reserva.fatura_mes).split(" ")[0].toLowerCase()} e meses negativos`,v:r2(g.plano-g.a_guardar),f:()=>explicarReserva(g.reserva)}]:[])],
     {rot:"A guardar",v:g.a_guardar,cor:"good"},
-    `Já guardado: ${brl(g.guardado)} (aplicações menos resgates no mês). ${falta?`Faltam ${brl(falta)}.`:"Meta do mês cumprida."}`,
+    `Já guardado: ${brl(g.guardado)} (aplicações menos resgates no mês). ${falta?`Faltam ${brl(falta)}.`:"Meta do mês cumprida."}`+
+      (g.reserva?.livre<0?` O dinheiro de hoje não cobre a fatura do mês que vem e os meses negativos: faltam ${brl(-g.reserva.livre)}. Não aplique mais este mês.`:""),
     el("button",{class:"btn",style:"margin-top:12px",onclick:formGuardar},"Mudar o mínimo ou o salário base"))}
+const r2=v=>Math.round(v*100)/100;
+function explicarReserva(r){const fm=nomeMes(r.fatura_mes).split(" ")[0].toLowerCase();
+  explicar("Dinheiro que já tem destino",[
+    {rot:"Nas contas hoje",sub:"sem cartão, Caju e investimentos",v:r.saldo},
+    r.entra&&{s:"+",rot:"Ainda entra este mês",v:r.entra},
+    r.sai&&{s:"−",rot:"Ainda sai este mês",sub:"contas e faturas",v:r.sai},
+    {s:"−",rot:"Débito e Pix até o fim do mês",sub:"média dos últimos 3 meses",v:r.debito},
+    {s:"−",rot:"Fatura de "+fm,sub:"o que já está nela",v:r.fatura},
+    r.compras_ate_fim&&{s:"−",rot:"Compras no cartão até o fim do mês",sub:"média por dia, vão para a fatura de "+fm,v:r.compras_ate_fim},
+    ...r.deficits.map(d=>({s:"−",rot:"Falta em "+nomeMes(d.mes).split(" ")[0].toLowerCase(),sub:"mês que não fecha (Próximos meses)",v:d.valor}))],
+    {rot:r.livre>=0?"Livre para aplicar":"Falta",v:Math.abs(r.livre),cor:r.livre<0?"bad":"good"},
+    r.livre>=0?"O sugerido para aplicar este mês não passa disso.":"O sugerido para aplicar este mês fica no que já foi aplicado. Se precisar, resgate a diferença antes do vencimento da fatura.")}
 function formGuardar(){
   const campo=v=>el("input",{type:"text",inputmode:"decimal",value:v?String(v).replace(".",","):""});
   const min=campo(D.envelopes?.guardar.minimo??D.meta),sal=campo(D.renda),salHE=campo(D.rendaComHE);
@@ -1453,7 +1468,7 @@ function explicarFuturo(f){const e=f.entradas;
     e.caju&&{s:"+",rot:"Caju",v:e.caju},
     {s:"−",rot:"Contas fixas",v:f.fixas},
     f.parcelas&&{s:"−",rot:"Parcelas do cartão",sub:f.parcelas_lista.map(p=>p.nome+(p.ultima===f.mes?" (última)":"")).join(", "),v:f.parcelas},
-    {s:"−",rot:"Dia a dia",sub:"envelopes das categorias",v:f.limites},
+    {s:"−",rot:"Dia a dia",sub:"maior entre orçamento e média real, por categoria",v:f.limites,f:f.dia_a_dia?()=>explicarDiaADia(f):null},
     ...f.gastos_previstos.map(p=>({s:"−",rot:p.nome,sub:"gasto previsto · "+ddmm(p.data),v:p.valor})),
     {s:"−",rot:"Guardar no mínimo",v:f.guardar.minimo,f:formGuardar}],
     {rot:f.sobra>=0?"Sobra: vai para guardar":"Falta",v:Math.abs(f.sobra),cor:f.sobra<0?"bad":"good"},
@@ -1470,6 +1485,15 @@ const linhaFuturo=f=>el("button",{class:"env",style:"display:block;width:100%;te
 function chaveCenario(){const atual=D.cenarioRenda||"com_he",op=(v,t)=>el("button",{type:"button","aria-pressed":String(atual===v),
     onclick:()=>atual===v?null:tentar(async()=>{await gravar("/api/cenario",{cenario:v});if(CAL)await carregarCalendario()})},t);
   return el("div",{class:"seg seg-he",role:"group","aria-label":"Salário das projeções"},op("com_he","Com hora extra"),op("sem_he","Sem hora extra"))}
+// categorias em que a média real passa do orçamento: os próximos meses já contam a média
+function avisoAcima(fs){const ac=(fs?.[0]?.dia_a_dia||[]).filter(i=>i.acima);if(!ac.length)return null;
+  return el("div",{class:"aviso"},ico("alerta"),el("span",{},
+    el("span",{text:"Gasto médio acima do orçamento (os próximos meses já contam a média): "+ac.map(i=>`${cap(i.categoria)} ${brl(i.media)} (${i.sem_orcamento?"sem orçamento":"orçamento "+brl(i.orcamento)})`).join(" · ")+". Ajuste o limite ou corte o gasto. "}),
+    el("button",{type:"button",class:"lnk",onclick:()=>{fecharFolha();setTimeout(()=>{irPara("ajustes");mostrarPasso(2)},60)}},"Ajustar limites")))}
+function explicarDiaADia(f){
+  explicar("Dia a dia em "+nomeMes(f.mes).toLowerCase(),f.dia_a_dia.map((i,k)=>({s:k?"+":"",rot:cap(i.categoria)+(i.acima?" ⚠":""),
+    sub:i.acima?`média ${brl(i.media)} · ${i.sem_orcamento?"sem orçamento":"orçamento "+brl(i.orcamento)}`:`orçamento ${brl(i.orcamento)} · média ${brl(i.media)}`,v:i.usado})),
+    {rot:"Total",v:f.limites},"Média real dos últimos 3 meses fechados, sem contas fixas e sem parcelas. Nas categorias do Caju, a média inclui a parte do crédito do Caju que costuma ir para elas.")}
 function avisoSoHE(fs){const so=(fs||[]).filter(f=>f.so_com_he);if(!so.length)return null;
   return el("div",{class:"aviso"},ico("alerta"),el("span",{text:`${so.length>1?`${so.length} meses só fecham`:"1 mês só fecha"} por causa da hora extra (${so.map(f=>nomeMes(f.mes).split(" ")[0].toLowerCase()).join(", ")}). Sem ela, ${so.length>1?"faltariam":"faltaria"} ${so.map(f=>brl(-f.sobra_sem_he)).join(", ")}.`}))}
 
@@ -1925,6 +1949,7 @@ function calendarioTela(){
     D.futuros?.length?cartaoBloco("Próximos meses",el("button",{class:"dir btn sm",onclick:formGuardar},"Ajustar"),
       +D.rendaComHE>+D.renda?chaveCenario():null,
       avisoSoHE(D.futuros),
+      avisoAcima(D.futuros),
       ...D.futuros.map(linhaFuturo),
       el("p",{class:"mut",style:"margin-top:10px",text:`Com ${D.futuros[0].cenario==="com_he"&&+D.rendaComHE>+D.renda?"a média com hora extra":"o salário base, sem hora extra,"} de ${brl(D.futuros[0].entradas.salario)}. O que sobra vai para guardar.`})):null)}
 

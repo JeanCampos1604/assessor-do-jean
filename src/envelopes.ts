@@ -1,12 +1,12 @@
 // Envelopes: todo real que entra no mês ganha uma função (contas fixas, dia a dia por categoria, guardar).
 // A compra no cartão sai do envelope no dia da compra; a fatura é paga com o que os envelopes do mês anterior já separaram.
 // O que sobra sem função vai para guardar, além do mínimo combinado.
-import { db, getParam, salarioProjetado, soFechaComHE, cenarioRenda } from "./db.ts";
-import { calendario, previstosDoMes, somaMes } from "./caixa.ts";
-import { chavesFixas, listarFixas, quantoPossoGastar } from "./planejamento.ts";
+import { db, contasComSaldo, getParam, salarioProjetado, soFechaComHE, cenarioRenda } from "./db.ts";
+import { calendario, debitoMedioAgora, previstosDoMes, somaMes } from "./caixa.ts";
+import { chavesFixas, listarFixas, quantoPossoGastar, variavelMedio } from "./planejamento.ts";
 import { chaveDescricao } from "./db.ts";
 import { categoriasFora } from "./categorias.ts";
-import { agoraLocal } from "./util.ts";
+import { agoraLocal, somaDias } from "./util.ts";
 import { parcelamentos, parcelasNoMes, type Parcelamento } from "./parcelas.ts";
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
@@ -62,7 +62,11 @@ export function envelopesDoMes() {
   const restante = somar(s.categorias.map((c) => c.restante_num));
   // mês que não fecha: a falta sai do que ainda dá para gastar
   const livre = r2(restante + Math.min(semDestino, 0));
-  const aGuardar = r2(minimo + Math.max(semDestino, 0));
+  const plano = r2(minimo + Math.max(semDestino, 0));
+  // o sugerido para aplicar não pode usar o dinheiro que paga a fatura do mês que vem nem os meses negativos à frente
+  const guardado = guardadoNoMes(mes);
+  const reserva = reservaParaFrente(hoje);
+  const aGuardar = r2(Math.min(plano, guardado + Math.max(reserva.livre, 0)));
   const cajuCat = cajuPorCategoria();
 
   return {
@@ -80,7 +84,7 @@ export function envelopesDoMes() {
     },
     limites,
     fora: { total: fora, sem_limite: semLimite, previstos: previstosFora },
-    guardar: { minimo, a_guardar: aGuardar, guardado: guardadoNoMes(mes) },
+    guardar: { minimo, a_guardar: aGuardar, plano, guardado, reserva },
     sem_destino: semDestino,
     categorias: s.categorias.map((c) => ({
       categoria: c.categoria,
@@ -119,13 +123,15 @@ export function envelopesFuturos(n = 3) {
   const orcamento = db.prepare("SELECT categoria, valor_mensal FROM orcamentos").all() as { categoria: string; valor_mensal: number }[];
   if (!orcamento.length) return [];
   const orc = new Set(orcamento.map((o) => o.categoria));
-  const limites = somar(orcamento.map((o) => o.valor_mensal));
+  const caju = cajuMensal();
+  // dia a dia: em cada categoria, o maior entre o orçamento e a média real dos últimos 3 meses
+  const diaADia = diaADiaProjetado(orcamento, caju);
+  const limites = diaADia.total;
   const itensFixas = listarFixas().itens;
   // conta com fim (faculdade) sai dos meses depois do último
   const fixasDoMes = (mes: string) => somar(itensFixas.filter((f) => !f.ate || f.ate >= mes).map((f) => f.valor));
   const minimo = guardarMinimo();
   const base = salarioBase();
-  const caju = cajuMensal();
   const fora = categoriasFora();
   const fixasK = chavesFixas();
   const { data: hoje } = agoraLocal();
@@ -150,6 +156,7 @@ export function envelopesFuturos(n = 3) {
       entradas: { salario: base, previstas: entradasPrevistas, caju, total: entradas },
       fixas,
       limites,
+      dia_a_dia: diaADia.itens,
       gastos_previstos: gastosPrevistos,
       parcelas: noMes,
       parcelas_lista: lista.filter((p) => p.meses[mes]).map((p) => ({ nome: p.nome, valor: p.meses[mes], ultima: p.ultima })),
@@ -160,4 +167,79 @@ export function envelopesFuturos(n = 3) {
       ...soFechaComHE(sobra),
     };
   });
+}
+
+/**
+ * Dia a dia dos meses futuros por categoria: o maior entre o orçamento e a média real dos últimos 3 meses fechados
+ * (sem fixas e sem parcelas, que entram à parte). O que o Caju paga entra na média pela parte do crédito mensal
+ * que costuma ir para a categoria, porque o crédito do Caju está nas entradas.
+ */
+export function diaADiaProjetado(orcamento: { categoria: string; valor_mensal: number }[], caju: number) {
+  const { data: hoje } = agoraLocal();
+  const real = variavelMedio({ semCaju: true });
+  const noCaju = db
+    .prepare("SELECT categoria, sum(valor) v FROM transacoes WHERE origem = 'caju' AND tipo = 'despesa' AND data >= ? GROUP BY categoria")
+    .all(somaDias(hoje, -90)) as { categoria: string; v: number }[];
+  const totalCaju = noCaju.reduce((s, c) => s + c.v, 0);
+  const parteCaju = (cat: string) =>
+    totalCaju > 0 ? caju * ((noCaju.find((c) => c.categoria === cat)?.v ?? 0) / totalCaju) : cat === "alimentação" ? caju : 0;
+  const orc = new Map(orcamento.map((o) => [o.categoria, o.valor_mensal]));
+  const itens = [...new Set([...orc.keys(), ...real.keys()])]
+    .map((categoria) => {
+      const o = r2(orc.get(categoria) ?? 0);
+      const media = r2(Math.max(real.get(categoria) ?? 0, 0) + parteCaju(categoria));
+      return { categoria, orcamento: o, media, usado: Math.max(o, media), acima: media >= o + 1, sem_orcamento: !orc.has(categoria) };
+    })
+    .filter((i) => i.usado >= 1)
+    .sort((a, b) => b.usado - a.usado);
+  return { itens, total: somar(itens.map((i) => i.usado)) };
+}
+
+/** Média por dia do que se compra no cartão (sem parcelas e sem fixas), nos últimos 3 meses fechados. */
+function cartaoPorDia() {
+  const { data: hoje } = agoraLocal();
+  const fim = somaDias(`${hoje.slice(0, 7)}-01`, -1);
+  const inicio = `${somaMes(hoje.slice(0, 7), -3)}-01`;
+  const fixasK = chavesFixas();
+  const parcela = /\b\d{1,2}\s*\/\s*\d{1,2}\s*$|\bparc/i;
+  const fora = categoriasFora();
+  const tx = db
+    .prepare(
+      `SELECT t.descricao, t.valor, t.categoria FROM transacoes t JOIN contas c ON c.id = t.conta_id
+       WHERE c.tipo = 'CREDIT' AND t.tipo = 'despesa' AND t.data BETWEEN ? AND ?`,
+    )
+    .all(inicio, fim) as { descricao: string; valor: number; categoria: string }[];
+  const total = tx
+    .filter((t) => !parcela.test(t.descricao) && !fora.includes(t.categoria) && ![...fixasK].some((k) => ` ${chaveDescricao(t.descricao)} `.includes(` ${k} `)))
+    .reduce((s, t) => s + t.valor, 0);
+  const dias = (Date.parse(fim) - Date.parse(inicio)) / 86_400_000 + 1;
+  return total / dias;
+}
+
+/**
+ * Quanto do dinheiro de hoje já tem destino nos próximos meses: o que vai estar nas contas no fim do mês
+ * (saldo + o que ainda entra − o que ainda sai − débito do resto do mês), menos a fatura do mês que vem
+ * (o que já está nela + compras no cartão até o fim do mês) e os meses negativos dos próximos 3.
+ */
+export function reservaParaFrente(hoje: string) {
+  const mes = hoje.slice(0, 7);
+  const prox = somaMes(mes, 1);
+  const saldo = somar(
+    (contasComSaldo() as { tipo?: string; saldo: number | null }[]).filter((c) => c.tipo === "BANK").map((c) => c.saldo ?? 0),
+  );
+  const cal = calendario(mes);
+  const sai = somar(cal.eventos.filter((e) => e.tipo === "saida" && !e.pago).map((e) => e.valor));
+  const entra = r2(cal.faltaEntrar);
+  const dias = new Date(Date.UTC(Number(mes.slice(0, 4)), Number(mes.slice(5, 7)), 0)).getUTCDate();
+  const resta = dias - Number(hoje.slice(8, 10)) + 1;
+  const debito = r2((debitoMedioAgora() * resta) / dias);
+  const caixaFim = r2(saldo + entra - sai - debito);
+  const fatura = somar(calendario(prox).eventos.filter((e) => e.origem === "fatura").map((e) => e.valor));
+  const compras = r2(cartaoPorDia() * (resta - 1));
+  const deficits = envelopesFuturos(3)
+    .slice(0, 3)
+    .filter((f) => f.sobra + f.guardar.minimo < 0)
+    .map((f) => ({ mes: f.mes, valor: r2(-(f.sobra + f.guardar.minimo)) }));
+  const livre = r2(caixaFim - fatura - compras - somar(deficits.map((d) => d.valor)));
+  return { saldo, entra, sai, debito, caixa_fim: caixaFim, fatura_mes: prox, fatura, compras_ate_fim: compras, deficits, livre };
 }

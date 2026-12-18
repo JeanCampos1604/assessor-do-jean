@@ -436,6 +436,7 @@ function salarioDoMes(mes: string, hoje: string): Evento | null {
 
 // ---------- projeção e limite real ----------
 /** Média mensal do que sai direto da conta (débito e Pix), sem contar as fixas. */
+export const debitoMedioAgora = () => debitoMedio(agoraLocal().data);
 function debitoMedio(hoje: string): number {
   return debitoPorMes(hoje).reduce((s, m) => s + m.total, 0) / 3;
 }
