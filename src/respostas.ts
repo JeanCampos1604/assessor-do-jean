@@ -19,9 +19,15 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const nomeMes = (mes: string) => new Date(`${mes}-15T12:00:00Z`).toLocaleDateString("pt-BR", { month: "long", timeZone: "UTC" });
 const semAcento = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 // "Transferência enviada pelo Pix|Gabriel Augusto Vieira" -> "Pix Gabriel"
+const primeiroNome = (n: string) => { const p = n.split(/\s+/)[0]; return p[0].toUpperCase() + p.slice(1).toLowerCase(); };
+// nome de pessoa (comprovante de Pix traz só o nome): "LUIZ GUSTAVO DE OLIVEIRA CORREA"
+const ehPessoa = (n: string) =>
+  /^[\p{L} ]+$/u.test(n) && n.split(/\s+/).length >= 3 && /\s(de|da|do|dos|das)\s/i.test(n) &&
+  !/\b(ltda|eireli|comercio|com[eé]rcio|servi[cç]os|supermercado|mercado|farm[aá]cia|loja|posto|restaurante|imobili[aá]ria|banco)\b/i.test(n);
 const descricaoCurta = (d: string) => {
   const nome = d.split("|").pop()!.trim().replace(/^(Transfer[êe]ncia (enviada|recebida) pelo |Pix (para|de) )/i, "");
-  return /\bpix\b/i.test(d) && !/^pix\b/i.test(nome) ? `Pix ${nome.split(/\s+/)[0]}` : nome.slice(0, 40);
+  if (/\bpix\b/i.test(d) && !/^pix\b/i.test(nome)) return `Pix ${primeiroNome(nome)}`;
+  return ehPessoa(nome) ? `Pix ${primeiroNome(nome)}` : nome.slice(0, 40);
 };
 
 const EMOJI: Record<string, string> = {
@@ -105,6 +111,7 @@ export const fmtAlerta = (problema: string, acao: string) => `⚠️ ${problema}
 type Acao =
   | { tipo: "encontro"; previsto: number; mes: string; tx: number }
   | { tipo: "categoria"; tx: number; categoria: string }
+  | { tipo: "aplicar"; valor: number; data: string }
   | { tipo: "nada" };
 interface Opcao { rotulo: string; acao: Acao }
 
@@ -124,9 +131,21 @@ function opcaoEscolhida(texto: string): Acao | null {
   return o.acao;
 }
 
+/** "apliquei X" com uma aplicação igual já contada no mês: pergunta antes de contar de novo */
+export function perguntaAplicacaoRepetida(valor: number, data: string, hoje = agoraLocal().data) {
+  return perguntar(`Já contei **${real(valor)}** aplicados em ${ddmm(data)}. Foi outra aplicação`, [
+    { rotulo: "Sim, outra", acao: { tipo: "aplicar", valor, data: hoje } },
+    { rotulo: "Não, é a mesma", acao: { tipo: "nada" } },
+  ]);
+}
+
 function executar(a: Acao): string {
   if (a.tipo === "nada") return "✅ Deixei como está";
   if (a.tipo === "categoria") return categorizar([a.tx], a.categoria);
+  if (a.tipo === "aplicar") {
+    registrarAplicacao({ valor: a.valor, data: a.data, confirmado: true });
+    return fmtGuardar() ?? `✅ Aplicação de **${real(a.valor)}** contada`;
+  }
   return fazerEncontro(a.previsto, a.mes, a.tx);
 }
 
@@ -261,7 +280,8 @@ const APLIQUEI = /\b(apliquei|guardei|investi|coloquei na caixinha)\b/i;
 const ENCONTRO = /\bencontro\b|\bconcilia/i;
 // "dá pra eu gastar 300 no fim de semana?", "posso comprar 2.500 hoje?" (à vista; parcelado vai para o modelo)
 const GASTAR = /\b(posso|d[aá] (pra|para)( eu)?|consigo|tenho como|cabe)\s+(gastar|comprar|torrar|pagar|usar)\b/i;
-const GUARDAR = /^\s*(quanto\s+(eu\s+)?(guardo|devo guardar|tenho que guardar|falta guardar)|quanto guardar)\b/i;
+// "quanto eu guardo?", "tenho que guardar quanto?", "quanto falta guardar este mês?"
+const GUARDAR = /\bquanto\b[^?.!]{0,30}\bguard(ar|o)\b|\bguardar\b[^?.!]{0,20}\bquanto\b/i;
 
 /**
  * Pedido que tem resposta pronta: devolve o texto (no formato fixo) ou null para seguir para o modelo.
@@ -273,10 +293,11 @@ export function respostaRapida(texto: string): { texto: string; alterou: boolean
   const escolha = opcaoEscolhida(resto);
   if (escolha) return { texto: executar(escolha), alterou: escolha.tipo !== "nada" };
   if (SALDO.test(resto) && !/caju|cart[aã]o|fatura/i.test(resto)) return { texto: fmtSaldo(), alterou: false };
-  if (APLIQUEI.test(resto)) {
+  if (APLIQUEI.test(resto) && !/\bquanto\b/i.test(resto)) {
     const v = valorDito(resto);
     if (!v) return null;
     const r = registrarAplicacao({ valor: v });
+    if (r.duplicada) return { texto: perguntaAplicacaoRepetida(v, r.data), alterou: false };
     const linhas = fmtGuardar();
     return linhas ? { texto: linhas, alterou: true } : { texto: `✅ Aplicação de **${real(r.valor)}** contada`, alterou: true };
   }

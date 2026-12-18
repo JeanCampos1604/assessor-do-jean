@@ -54,11 +54,21 @@ export function encontrarAplicacoes() {
  * "Apliquei X": se o banco já trouxe uma aplicação desse valor neste mês, só liga as duas (já estava contada);
  * senão conta como aplicada a partir de agora.
  */
-export function registrarAplicacao(p: { valor?: unknown; data?: unknown }) {
+/** aplicação do mesmo valor já contada no mês (pelo chat, ligada ou não ao banco) */
+export function aplicacaoParecida(valor: number, data: string) {
+  return db
+    .prepare("SELECT id, data, tx_id FROM aplicacoes_manuais WHERE abs(valor - ?) < 0.01 AND data LIKE ? ORDER BY data DESC LIMIT 1")
+    .get(valor, `${data.slice(0, 7)}-%`) as { id: number; data: string; tx_id: number | null } | undefined;
+}
+
+export function registrarAplicacao(p: { valor?: unknown; data?: unknown; confirmado?: unknown }) {
   const valor = r2(Number(p.valor));
   if (!(valor > 0) || valor > 1_000_000) throw new Error("Valor da aplicação inválido");
   const hoje = agoraLocal().data;
   const data = /^\d{4}-\d{2}-\d{2}$/.test(String(p.data ?? "")) ? String(p.data) : hoje;
+  // "já apliquei 1000" repetido não conta duas vezes: sem confirmar que foi outra, não grava
+  const parecida = p.confirmado === true ? undefined : aplicacaoParecida(valor, data);
+  if (parecida) return { id: parecida.id, valor, data: parecida.data, ja_no_banco: parecida.tx_id != null, duplicada: true as const };
   // já no banco este mês e ainda não ligada: é a mesma
   const ja = db
     .prepare(
@@ -70,7 +80,7 @@ export function registrarAplicacao(p: { valor?: unknown; data?: unknown }) {
   const a = db
     .prepare("INSERT INTO aplicacoes_manuais (valor, data, conta_id, tx_id) VALUES (?, ?, ?, ?) RETURNING *")
     .get(valor, ja?.data ?? data, ja?.conta_id ?? contaDasAplicacoes(), ja?.id ?? null) as unknown as Manual;
-  return { id: a.id, valor, data: a.data, ja_no_banco: !!ja };
+  return { id: a.id, valor, data: a.data, ja_no_banco: !!ja, duplicada: false as const };
 }
 
 /** aplicações do chat que o banco ainda não trouxe (de um mês, ou todas) */

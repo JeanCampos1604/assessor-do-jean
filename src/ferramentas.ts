@@ -18,7 +18,7 @@ import * as bolsos from "./bolsos.ts";
 import * as notas from "./anotacoes.ts";
 import { registrarAplicacao } from "./aplicacoes.ts";
 import { saldoGrafico } from "./saldo.ts";
-import { fmtGasto, fmtGuardar, fmtSaldo } from "./respostas.ts";
+import { fmtGasto, fmtGuardar, fmtSaldo, perguntaAplicacaoRepetida } from "./respostas.ts";
 import { simularGasto } from "./saldo.ts";
 
 type Schema = { type: "object"; properties: Record<string, any>; required?: string[] };
@@ -461,13 +461,16 @@ ferramentas.push(
     rotulo: "Contou a aplicação",
     escreve: true,
     description:
-      "\"Apliquei X\": conta uma aplicação (caixinha, CDB, RDB) feita pelo usuário. Se o banco já trouxe uma aplicação desse valor no mês, só liga as duas; senão conta como aplicada (guardado do mês, metas e saldo da conta) até a sincronização trazer o lançamento, que entra no lugar sem duplicar. resposta_padrao é o resumo do quanto guardar.",
+      "\"Apliquei X\": conta uma aplicação (caixinha, CDB, RDB) feita pelo usuário. Se o banco já trouxe uma aplicação desse valor no mês, só liga as duas; senão conta como aplicada (guardado do mês, metas e saldo da conta) até a sincronização trazer o lançamento, que entra no lugar sem duplicar. Só quando o usuário conta uma aplicação NOVA; nunca por algo já dito antes na conversa nem numa pergunta (\"quanto guardar?\"). Se já há uma aplicação do mesmo valor no mês, não grava (duplicada: true) e resposta_padrao pergunta se foi outra; confirmado: true só depois de o usuário dizer que foi outra. resposta_padrao é o resumo do quanto guardar.",
     input_schema: () => ({
       type: "object",
-      properties: { valor: { type: "number", exclusiveMinimum: 0, maximum: 1_000_000 }, data },
+      properties: { valor: { type: "number", exclusiveMinimum: 0, maximum: 1_000_000 }, data, confirmado: { type: "boolean" } },
       required: ["valor"],
     }),
-    exec: (i) => ({ ...registrarAplicacao(i), resposta_padrao: fmtGuardar() }),
+    exec: (i) => {
+      const r = registrarAplicacao(i);
+      return { ...r, resposta_padrao: r.duplicada ? perguntaAplicacaoRepetida(r.valor, r.data) : fmtGuardar() };
+    },
   },
   {
     name: "ver_metas",
