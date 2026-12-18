@@ -18,7 +18,8 @@ import * as bolsos from "./bolsos.ts";
 import * as notas from "./anotacoes.ts";
 import { registrarAplicacao } from "./aplicacoes.ts";
 import { saldoGrafico } from "./saldo.ts";
-import { fmtGuardar, fmtSaldo } from "./respostas.ts";
+import { fmtGasto, fmtGuardar, fmtSaldo } from "./respostas.ts";
+import { simularGasto } from "./saldo.ts";
 
 type Schema = { type: "object"; properties: Record<string, any>; required?: string[] };
 export interface Ferramenta {
@@ -442,6 +443,18 @@ ferramentas.push(
         dias_com_movimento_grande: g.dias.filter((d) => d.entradas.length || d.saidas.length).map((d) => ({ data: d.data, saldo: d.saldo, entradas: d.entradas, saidas: d.saidas })),
       };
     },
+  },
+  {
+    name: "simular_gasto",
+    rotulo: "Simulou o gasto",
+    description:
+      "\"Posso gastar X?\" à vista (sai da conta): refaz o saldo dia a dia com o gasto na data, até o fim do último mês negativo à frente. Diz se o saldo fica negativo, o novo menor saldo, quanto falta para fechar os meses negativos (antes e depois) e quanto resgatar até quando. resposta_padrao é a resposta pronta.",
+    input_schema: () => ({
+      type: "object",
+      properties: { valor: { type: "number", exclusiveMinimum: 0, maximum: 1_000_000 }, data },
+      required: ["valor"],
+    }),
+    exec: (i) => ({ ...simularGasto(i.valor, i.data), resposta_padrao: fmtGasto(i.valor, i.data) }),
   },
   {
     name: "registrar_aplicacao",

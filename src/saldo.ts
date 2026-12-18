@@ -1,7 +1,8 @@
 // Saldo da conta dia a dia para o gráfico da tela inicial e o calendário: o previsto de hoje até HORIZONTE dias,
 // o real dos dias que passaram (refeito do saldo de agora para trás pelos lançamentos) e o que tinha sido previsto para eles.
 import { cenarioRenda, contasComSaldo, db } from "./db.ts";
-import { HORIZONTE, saldoDiaADia } from "./envelopes.ts";
+import { HORIZONTE, reservaParaFrente, saldoDiaADia } from "./envelopes.ts";
+import { somaMes } from "./caixa.ts";
 import { agoraLocal, brl, somaDias } from "./util.ts";
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
@@ -94,5 +95,59 @@ export function saldoGrafico() {
       ),
     })),
     passado,
+  };
+}
+
+/** data do gasto pelo que ele escreveu: "fim de semana" = próximo sábado, "amanhã", "sexta"...; senão hoje */
+export function dataDoGasto(texto: string) {
+  const hoje = agoraLocal().data;
+  const t = texto.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+  const dow = new Date(`${hoje}T12:00:00Z`).getUTCDay();
+  const ate = (alvo: number) => somaDias(hoje, (alvo - dow + 7) % 7);
+  if (/fim de semana|fds|sabado/.test(t)) return ate(6);
+  if (/domingo/.test(t)) return ate(0);
+  if (/depois de amanha/.test(t)) return somaDias(hoje, 2);
+  if (/amanha/.test(t)) return somaDias(hoje, 1);
+  const dias = ["domingo", "segunda", "terca", "quarta", "quinta", "sexta", "sabado"];
+  const d = dias.findIndex((n) => new RegExp(`\\b${n}\\b`).test(t));
+  if (d >= 0) return ate(d);
+  const dm = /\bdia (\d{1,2})\b/.exec(t)?.[1];
+  if (dm) {
+    const alvo = `${hoje.slice(0, 7)}-${dm.padStart(2, "0")}`;
+    return alvo >= hoje ? alvo : `${somaMes(hoje.slice(0, 7), 1)}-${dm.padStart(2, "0")}`;
+  }
+  return hoje;
+}
+
+/**
+ * "Posso gastar X?": o gasto sai do dinheiro de hoje. Refaz o saldo dia a dia até o fim do último mês
+ * negativo à frente (a fatura do mês que vem e os meses que não fecham também saem desse dinheiro)
+ * e compara com o de agora: fica negativo? qual o novo menor saldo? quanto cresce o que falta para fev/mar?
+ */
+export function simularGasto(valor: number, data?: string) {
+  const hoje = agoraLocal().data;
+  const quando = data && data >= hoje ? data : hoje;
+  const r = reservaParaFrente(hoje);
+  const ultimoNegativo = r.deficits.at(-1)?.mes;
+  // até 45 dias ou até o fim do último mês que não fecha, o que for mais longe
+  const fimDeficit = ultimoNegativo ? somaDias(`${somaMes(ultimoNegativo, 1)}-01`, -1) : "";
+  const ate = [somaDias(hoje, HORIZONTE), fimDeficit, somaDias(quando, 7)].sort().at(-1)!;
+  const sem = saldoDiaADia(ate);
+  const com = saldoDiaADia(ate, [{ data: quando, nome: "Gasto simulado", valor }]);
+  const falta = (l: number) => r2(Math.max(-l, 0));
+  return {
+    valor: r2(valor),
+    data: quando,
+    ate,
+    antes: { minimo: sem.minimo, dia_minimo: sem.dia_minimo, fica_negativo_em: sem.fica_negativo_em, resgatar: sem.resgatar },
+    depois: {
+      minimo: com.minimo, dia_minimo: com.dia_minimo, fica_negativo_em: com.fica_negativo_em, resgatar: com.resgatar,
+      // quanto falta no primeiro dia negativo (o resto do resgate pode esperar até o dia do menor saldo)
+      falta_no_primeiro: r2(Math.max(-(com.dias.find((d) => d.data === com.fica_negativo_em)?.saldo ?? 0), 0)),
+    },
+    // o que falta para a fatura do mês que vem e os meses negativos, com o dinheiro de hoje (livre negativo)
+    meses_negativos: r.deficits,
+    falta_antes: falta(r.livre),
+    falta_depois: falta(r2(r.livre - valor)),
   };
 }

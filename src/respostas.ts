@@ -5,7 +5,7 @@ import { db, getParam, setParam } from "./db.ts";
 import { candidatos, confirmarEncontro, previstosDoMes } from "./caixa.ts";
 import { envelopesDoMes } from "./envelopes.ts";
 import { estadoMetas } from "./metas.ts";
-import { saldoGrafico } from "./saldo.ts";
+import { dataDoGasto, saldoGrafico, simularGasto } from "./saldo.ts";
 import { registrarAplicacao } from "./aplicacoes.ts";
 import { aprender } from "./categorizacao.ts";
 import { categoriasFora, listarCategorias } from "./categorias.ts";
@@ -71,6 +71,32 @@ export function fmtGuardar() {
     reserva?.alvo ? `Reserva: ${real(reserva.saldo)} de ${real(reserva.alvo)} (${reserva.pct}%)` : "",
     falta >= 0.01 ? `➡️ Aplique **${real(falta)}** até o fim do mês` : "",
   ].filter(Boolean).join("\n");
+}
+
+const mesCurto = (mes: string) => new Date(`${mes}-15T12:00:00Z`).toLocaleDateString("pt-BR", { month: "short", timeZone: "UTC" }).replace(".", "");
+const r2 = (v: number) => Math.round(v * 100) / 100;
+const negOuNao = (v: number) => `${v < 0 ? "−" : ""}${real(Math.abs(v))}`;
+
+/** "Posso gastar X?": pelo saldo dia a dia e pelos meses negativos à frente, não pelo envelope nem pelo guardar */
+export function fmtGasto(valor: number, data?: string) {
+  const s = simularGasto(valor, data);
+  const hoje = agoraLocal().data;
+  const quando = s.data === hoje ? "hoje" : `em ${ddmm(s.data)}`;
+  const meses = s.meses_negativos.map((d) => mesCurto(d.mes)).join("/");
+  const l: string[] = [];
+  if (s.depois.fica_negativo_em) l.push(`⚠️ Com **${real(s.valor)}** ${quando}, o saldo fica negativo em ${ddmm(s.depois.fica_negativo_em)}`);
+  else l.push(`🎉 Dá para gastar **${real(s.valor)}** ${quando}: o saldo não fica negativo até ${ddmm(s.ate)}`);
+  l.push(`📉 Menor saldo: **${negOuNao(s.depois.minimo)}** em ${ddmm(s.depois.dia_minimo)} (sem o gasto, ${negOuNao(s.antes.minimo)})`);
+  if (s.falta_depois > 0.005 && meses)
+    l.push(`⚠️ Buraco de ${meses} (já com o guardar mínimo): **${real(s.falta_depois)}**${s.falta_antes > 0.005 ? ` (era ${real(s.falta_antes)})` : ""}`);
+  const d = s.depois;
+  if (d.fica_negativo_em)
+    l.push(
+      d.dia_minimo === d.fica_negativo_em || d.resgatar - d.falta_no_primeiro < 0.5
+        ? `➡️ Resgate **${real(d.resgatar)}** até ${ddmm(d.fica_negativo_em)}`
+        : `➡️ Resgate **${real(d.falta_no_primeiro)}** até ${ddmm(d.fica_negativo_em)} e mais ${real(r2(d.resgatar - d.falta_no_primeiro))} até ${ddmm(d.dia_minimo)}`,
+    );
+  return l.join("\n");
 }
 
 export const fmtAlerta = (problema: string, acao: string) => `⚠️ ${problema}\n➡️ ${acao}`;
@@ -233,6 +259,8 @@ function txDoUltimoAviso() {
 const SALDO = /\b(como|qual|quanto)\b.{0,25}\bsaldo\b|^\s*(meu\s+)?saldo\s*\??\s*$/i;
 const APLIQUEI = /\b(apliquei|guardei|investi|coloquei na caixinha)\b/i;
 const ENCONTRO = /\bencontro\b|\bconcilia/i;
+// "dá pra eu gastar 300 no fim de semana?", "posso comprar 2.500 hoje?" (à vista; parcelado vai para o modelo)
+const GASTAR = /\b(posso|d[aá] (pra|para)( eu)?|consigo|tenho como|cabe)\s+(gastar|comprar|torrar|pagar|usar)\b/i;
 const GUARDAR = /^\s*(quanto\s+(eu\s+)?(guardo|devo guardar|tenho que guardar|falta guardar)|quanto guardar)\b/i;
 
 /**
@@ -251,6 +279,10 @@ export function respostaRapida(texto: string): { texto: string; alterou: boolean
     const r = registrarAplicacao({ valor: v });
     const linhas = fmtGuardar();
     return linhas ? { texto: linhas, alterou: true } : { texto: `✅ Aplicação de **${real(r.valor)}** contada`, alterou: true };
+  }
+  if (GASTAR.test(resto) && !/parcel|\b\d+\s*x\b|vezes|cart[aã]o/i.test(resto)) {
+    const v = valorDito(resto.slice(resto.search(GASTAR)));
+    if (v) return { texto: fmtGasto(v, dataDoGasto(resto)), alterou: false };
   }
   if (GUARDAR.test(resto)) {
     const f = fmtGuardar();

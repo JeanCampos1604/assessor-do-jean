@@ -260,7 +260,8 @@ export function reservaParaFrente(hoje: string) {
 /** dias à frente do saldo dia a dia (gráfico da tela inicial, aviso de resgate e quanto guardar) */
 export const HORIZONTE = 45;
 
-export function saldoDiaADia(ate: string) {
+/** `extras`: gastos simulados ("posso gastar 300 no fim de semana?") somados às saídas do dia */
+export function saldoDiaADia(ate: string, extras: { data: string; nome: string; valor: number }[] = []) {
   const { data: hoje } = agoraLocal();
   const saldo0 = somar(
     (contasComSaldo() as { tipo?: string; saldo: number | null }[]).filter((c) => c.tipo === "BANK").map((c) => c.saldo ?? 0),
@@ -283,6 +284,7 @@ export function saldoDiaADia(ate: string) {
         faturas.push({ fecha, vence: d });
       }
     }
+  for (const x of extras) doDia(x.data < hoje ? hoje : x.data).saidas.push({ nome: x.nome, valor: x.valor });
   // compras no cartão de amanhã em diante: cada trecho até um fechamento entra na fatura que fecha nele
   const porDiaCartao = cartaoPorDia();
   let desde = hoje;
