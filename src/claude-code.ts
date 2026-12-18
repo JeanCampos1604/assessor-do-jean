@@ -1,7 +1,9 @@
 // Chama o Claude Code em modo headless (claude -p), que usa a assinatura logada
 // (ou CLAUDE_CODE_OAUTH_TOKEN na VPS) em vez de chave de API.
 import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 /**
  * Pergunta ao Claude e recebe JSON validado pelo schema. O CLI roda sem nenhuma ferramenta
@@ -18,10 +20,15 @@ export function perguntarJson<T>(opts: {
   /** só para a pesquisa na internet: libera WebSearch e WebFetch (nada de shell, arquivos ou MCP) */
   web?: boolean;
 }): Promise<T> {
+  // o prompt do sistema vai por arquivo: a linha de comando tem limite (32 mil caracteres no Windows, 128 KB por argumento no Linux)
+  const pasta = mkdtempSync(join(tmpdir(), "assessor-"));
+  const arquivo = join(pasta, "sistema.txt");
+  writeFileSync(arquivo, opts.sistema, { encoding: "utf8", mode: 0o600 });
+  const limpar = () => rmSync(pasta, { recursive: true, force: true });
   const args = [
     "-p",
     "--model", opts.modelo,
-    "--system-prompt", opts.sistema,
+    "--system-prompt-file", arquivo,
     "--json-schema", JSON.stringify(opts.schema),
     ...(opts.imagem ? [] : ["--output-format", "json"]),
     // isolado: sem ferramentas, plugins, CLAUDE.md, MCP nem histórico
@@ -45,8 +52,9 @@ export function perguntarJson<T>(opts: {
     let erro = "";
     p.stdout.setEncoding("utf8").on("data", (d) => (saida += d));
     p.stderr.setEncoding("utf8").on("data", (d) => (erro += d));
-    p.on("error", reject);
+    p.on("error", (e) => (limpar(), reject(e)));
     p.on("close", (codigo) => {
+      limpar();
       try {
         const r = (opts.imagem
           ? saida.split("\n").filter((l) => l.startsWith("{")).map((l) => JSON.parse(l)).filter((m) => m.type === "result").pop()

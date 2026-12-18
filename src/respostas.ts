@@ -63,13 +63,13 @@ export function fmtGuardar() {
   const m = estadoMetas();
   if (!v) return null;
   const g = v.guardar, mes = agoraLocal().data.slice(0, 7);
-  const falta = Math.max(g.plano - g.guardado, 0);
+  const falta = Math.max(g.a_guardar - g.guardado, 0);
   const reserva = m.metas.find((x) => x.tipo === "reserva");
   return [
-    `🏦 Guardar em ${nomeMes(mes)}: **${real(g.plano)}**`,
+    `🏦 Guardar em ${nomeMes(mes)}: **${real(g.a_guardar)}**`,
     `Já aplicado: ${real(g.guardado)}${falta < 0.01 ? " ✅" : ` · falta ${real(falta)}`}`,
     reserva?.alvo ? `Reserva: ${real(reserva.saldo)} de ${real(reserva.alvo)} (${reserva.pct}%)` : "",
-    falta >= 0.01 && g.a_guardar >= 0.01 ? `➡️ Aplique **${real(Math.min(falta, g.a_guardar))}** até o fim do mês` : "",
+    falta >= 0.01 ? `➡️ Aplique **${real(falta)}** até o fim do mês` : "",
   ].filter(Boolean).join("\n");
 }
 
@@ -192,12 +192,25 @@ function semCitacao(texto: string) {
   return { tx, resto: m ? texto.slice(m[0].length).trim() : texto.trim(), citou: !!m };
 }
 
-/** categoria que ele escreveu sozinha ("Alimentação", "pets", "mercado" não) */
-export function categoriaDita(texto: string) {
-  const t = semAcento(texto).replace(/[.!?]+$/, "").trim();
+// palavras do dia a dia que querem dizer uma categoria ("isso é mercado" + comprovante)
+const APELIDOS: [RegExp, string][] = [
+  [/^(mercado|supermercado|padaria|feira|a[cç]ougue|restaurante|lanche|lanchonete|almo[cç]o|janta|jantar|comida|ifood|pizza|cafe)$/, "alimentação"],
+  [/^(uber|99|gasolina|combustivel|posto|onibus|metro|estacionamento|pedagio|carro)$/, "transporte"],
+  [/^(farmacia|remedio|medico|consulta|exame|dentista)$/, "saúde"],
+  [/^(aluguel|luz|agua|internet|condominio|gas)$/, "moradia"],
+  [/^(racao|pet|veterinario|petshop)$/, "pets"],
+];
+/**
+ * Categoria que ele escreveu ("Alimentação", "pets"). Com `frase` (junto com um print ou citando um lançamento),
+ * vale também "isso é mercado", "coloca em transporte" e os apelidos (mercado = alimentação).
+ */
+export function categoriaDita(texto: string, frase = false) {
+  let t = semAcento(texto).replace(/[.!?]+$/, "").trim();
+  if (frase) t = t.replace(/^(isso|esse|essa|esses|essas|foi|era)?\s*(e|eh)\s+(de\s+|do\s+|da\s+)?|^(coloca|poe|muda|marca|joga)\s+(em|para|pra|como|no|na)\s+/, "").replace(/^(o|a|um|uma)\s+/, "").trim();
   if (!t || t.split(/\s+/).length > 3) return null;
   const fora = new Set(categoriasFora());
-  return listarCategorias().map((c) => c.nome).filter((c) => !fora.has(c)).find((c) => semAcento(c) === t || semAcento(c) + "s" === t) ?? null;
+  const direta = listarCategorias().map((c) => c.nome).filter((c) => !fora.has(c)).find((c) => semAcento(c) === t || semAcento(c) + "s" === t);
+  return direta ?? (frase ? (APELIDOS.find(([r]) => r.test(t))?.[1] ?? null) : null);
 }
 
 /** valor escrito em reais: 1000, 1.000, 1.000,50, 500,00, 1 mil, 1,5 mil */
@@ -216,16 +229,6 @@ function txDoUltimoAviso() {
   return r ? (JSON.parse(r.dados).tx as number) ?? null : null;
 }
 
-/** comprovante lido há pouco (até 3 min): "Alimentação" logo depois é a categoria dele */
-export function lembrarComprovante(ids: number[]) {
-  setParam("ultimo_comprovante", JSON.stringify({ quando: Date.now(), ids }));
-}
-function comprovanteRecente(): number[] {
-  const s = getParam("ultimo_comprovante");
-  if (!s) return [];
-  const { quando, ids } = JSON.parse(s) as { quando: number; ids: number[] };
-  return Date.now() - quando <= 3 * 60_000 ? ids : [];
-}
 
 const SALDO = /\b(como|qual|quanto)\b.{0,25}\bsaldo\b|^\s*(meu\s+)?saldo\s*\??\s*$/i;
 const APLIQUEI = /\b(apliquei|guardei|investi|coloquei na caixinha)\b/i;
@@ -257,13 +260,10 @@ export function respostaRapida(texto: string): { texto: string; alterou: boolean
     const r = encontro(resto, citado ?? txDoUltimoAviso());
     return r ? { texto: r, alterou: !r.startsWith("❓") } : null;
   }
-  const cat = categoriaDita(resto);
+  const cat = categoriaDita(resto, !!citado);
   if (cat) {
-    const ids = citado ? [citado] : comprovanteRecente();
-    if (ids.length) {
-      setParam("ultimo_comprovante", "");
-      return { texto: categorizar(ids, cat), alterou: true };
-    }
+    // citando um lançamento: é a categoria dele; sozinha: o resumo da categoria (com imagem, o comprovante cuida)
+    if (citado) return { texto: categorizar([citado], cat), alterou: true };
     const f = fmtCategoria(cat);
     return f ? { texto: f, alterou: false } : null;
   }

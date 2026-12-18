@@ -1,6 +1,6 @@
 // Fechamento do mês: no dia 1, quanto entrou, quanto foi guardado, como ficou cada envelope
 // e uma sugestão de limites para o mês novo (pela média dos últimos 3 meses), aplicada com um toque.
-import { db } from "./db.ts";
+import { db, getParam } from "./db.ts";
 import { quantoPossoGastar } from "./planejamento.ts";
 import { entradasReais, somaMes } from "./caixa.ts";
 import { guardadoNoMes, guardarMinimo } from "./envelopes.ts";
@@ -27,7 +27,9 @@ function calcular(mes: string, s: Exclude<ReturnType<typeof quantoPossoGastar>, 
 
   const entradas = r2(entradasReais(mes).reduce((t, e) => t + e.valor, 0));
   const guardado = guardadoNoMes(mes);
-  const minimo = guardarMinimo();
+  // o que era para guardar no mês: a mesma conta da tela inicial, das metas e do chat (guardada pelas metas no mês)
+  const plano = getParam(`metas_plano_${mes}`);
+  const minimo = plano ? Number(JSON.parse(plano).a_guardar) || 0 : guardarMinimo();
   const categorias = s.categorias
     .map((c) => ({ categoria: c.categoria, limite: c.limite_num, gasto: c.gasto_num, saldo: r2(c.limite_num - c.gasto_num) }))
     .sort((a, b) => a.saldo - b.saldo);
@@ -78,7 +80,7 @@ const CAJU_CATEGORIAS = ["alimentação", "transporte"];
 export function textoFechamento(f: Fechamento) {
   const guardou =
     f.guardado > 0
-      ? `guardou *${brl(f.guardado)}* ${f.bateu_minimo ? "✅" : `(mínimo ${brl(f.minimo)} ⚠️)`}`
+      ? `guardou *${brl(f.guardado)}* ${f.bateu_minimo ? "✅" : `(o plano era ${brl(f.minimo)} ⚠️)`}`
       : `não achei nada guardado como investimento ⚠️${f.guardado < 0 ? ` (resgate de ${brl(-f.guardado)})` : ""}`;
   const l: string[] = [`*Fechamento de ${f.nome}*`, `Entrou ${brl(f.entradas)} · ${guardou}`, "", "*Envelopes*"];
   for (const c of f.categorias)

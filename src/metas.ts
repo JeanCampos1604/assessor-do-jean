@@ -192,10 +192,9 @@ export function estadoMetas() {
   const agora = saldos(cotas());
   const doMes = cotas(mes);
   const p = plano((id) => Math.max(agora(id) - (doMes.get(id) ?? 0), 0));
-  // o plano do mês fica guardado na primeira vez que é calculado: no começo do mês seguinte,
-  // avisosMetas compara o que foi aplicado em cada meta com o que estava planejado
-  if (!getParam(`metas_plano_${mes}`))
-    setParam(`metas_plano_${mes}`, JSON.stringify({ a_guardar: p.a_guardar, metas: Object.fromEntries([...p.dist].filter(([, v]) => v > 0)) }));
+  // o plano do mês fica guardado (o último do mês vale): no começo do mês seguinte, avisosMetas e o fechamento
+  // comparam o que foi aplicado com o que estava planejado. É a mesma conta da tela inicial (envelopes, 45 dias).
+  setParam(`metas_plano_${mes}`, JSON.stringify({ a_guardar: p.a_guardar, metas: Object.fromEntries([...p.dist].filter(([, v]) => v > 0)) }));
   alocarAplicacoes(p.dist);
   const saldo = saldos(cotas());
   const aplicado = aplicadoNoMes(mes);

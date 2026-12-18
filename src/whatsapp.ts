@@ -222,21 +222,49 @@ async function ouvirAudio(id: string): Promise<string | null> {
 }
 
 // ---------- várias mensagens seguidas = um pedido só ----------
-// O WhatsApp entrega cada balão separado ("Alimentação" e o print do comprovante, ou duas frases seguidas):
-// espera JUNTAR segundos depois da última e atende tudo junto. Chegou mais enquanto responde? Entra no próximo lote.
-export const JUNTAR = Number(process.env.WHATSAPP_JUNTAR_MS ?? 20_000);
+// Texto sozinho é respondido na hora. Junta quando chega uma imagem (o print e a palavra "Alimentação" vêm em
+// balões separados) ou outra mensagem enquanto ainda está respondendo: espera JUNTAR depois da última,
+// recomeçando a cada mensagem nova, e atende tudo junto.
+export const JUNTAR = Number(process.env.WHATSAPP_JUNTAR_MS ?? 8_000);
 interface Item { cit: string; texto?: string; imagem?: string; audio?: string }
 const fila: Item[] = [];
 let espera: ReturnType<typeof setTimeout> | null = null;
 let atendendo = false;
+// o último texto atendido sozinho: se o print chegar logo depois ("Alimentação" e então a imagem), vai junto com ele
+let ultimoTexto: { item: Item; quando: number } | null = null;
 
-function enfileirar(i: Item) {
-  fila.push(i);
+const esperar = () => {
   if (espera) clearTimeout(espera);
   espera = setTimeout(() => {
     espera = null;
     descarregar().catch((e) => log("whatsapp:", (e as Error).message));
   }, JUNTAR);
+};
+
+function enfileirar(i: Item) {
+  if (i.imagem) {
+    // texto que chegou até JUNTAR antes do print, sem outro texto na fila: é a legenda dele
+    if (ultimoTexto && Date.now() - ultimoTexto.quando <= JUNTAR && !i.texto && !fila.some((x) => x.texto || x.audio))
+      (i.texto = ultimoTexto.item.texto ?? ultimoTexto.item.audio), (i.cit ||= ultimoTexto.item.cit);
+    ultimoTexto = null;
+    fila.push(i);
+    return esperar();
+  }
+  // texto ou áudio sozinho, sem nada esperando nem sendo respondido: na hora
+  if (!fila.length && !espera && !atendendo) {
+    ultimoTexto = { item: i, quando: Date.now() };
+    fila.push(i);
+    return void descarregar().catch((e) => log("whatsapp:", (e as Error).message));
+  }
+  fila.push(i);
+  esperar();
+}
+
+/** "digitando…" no WhatsApp do dono enquanto o pedido é atendido (some com a resposta ou em 25 s) */
+async function digitando(id: string) {
+  await graph(`${cfg.telefoneId}/messages`, { messaging_product: "whatsapp", status: "read", message_id: id, typing_indicator: { type: "text" } }).catch(
+    (e) => log("whatsapp: digitando:", (e as Error).message),
+  );
 }
 
 /** Junta o lote num pedido: textos e áudios na ordem, a citação da primeira que citou e o primeiro print. */
@@ -333,6 +361,7 @@ async function tratar(m: any) {
     if (m.type === "text" && SILENCIOSA.test(String(m.text?.body ?? ""))) return log("whatsapp: conversa mantida aberta (mensagem silenciosa)");
     // resposta citando uma mensagem do Assessor (ex.: o aviso de um gasto): o chat recebe qual era
     const cit = citada(m.context?.id);
+    if (m.type !== "interactive") void digitando(String(m.id));
     if (m.type === "text") return enfileirar({ cit, texto: String(m.text?.body ?? "") });
     if (m.type === "audio") {
       const ouvido = await ouvirAudio(String(m.audio?.id));

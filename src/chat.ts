@@ -9,7 +9,7 @@ import { ferramenta, ferramentasDoModelo, validar } from "./ferramentas.ts";
 import { imagemDoPedido, lancarComprovante, lerPrint, linhaItem, saldoQueMuda } from "./print.ts";
 import { categoriasFora, listarCategorias } from "./categorias.ts";
 import { agoraExtenso, brl, log } from "./util.ts";
-import { categoriaDita, comprovanteNaCategoria, enxugar, lembrarComprovante, precisaDoModeloForte, respostaRapida } from "./respostas.ts";
+import { categoriaDita, comprovanteNaCategoria, enxugar, precisaDoModeloForte, respostaRapida } from "./respostas.ts";
 
 const MAX_PASSOS = 6;
 const HISTORICO = 14; // mensagens anteriores enviadas como contexto
@@ -132,7 +132,7 @@ function notasDoPerfil() {
     : "");
 }
 
-function sistema(): string {
+export function sistema(): string {
   const cats = listarCategorias();
   return `Você é o assessor financeiro pessoal do dono deste painel (finanças pessoais no Brasil). Fale em português do Brasil, em tom próximo e direto.
 
@@ -355,6 +355,18 @@ async function lerEOferecer(
   andamento.rotulo = "Lendo o print";
   try {
     const lido = await lerPrint(imagem, texto);
+    // print + categoria ("Alimentação", "isso é mercado"): o lançamento dele vai para essa categoria e pronto.
+    // Comprovante novo é lançado antes; o que já está no app (banco, notificação) só muda de categoria.
+    const cat = texto ? categoriaDita(texto.replace(/^\[Respondendo[^\]]*?\]\s*/s, ""), true) : null;
+    if (cat && lido.itens.length && lido.itens.length <= 3) {
+      const ids = lido.comprovante ? lancarComprovante(lido.itens).ids : [];
+      const feito = comprovanteNaCategoria(ids, lido.itens, cat);
+      if (feito) {
+        const eu = gravar("user", `📷 ${lido.comprovante ? "Comprovante" : "Print"} · ${texto}`);
+        const ele = gravar("assistant", feito, { alterou: true });
+        return { mensagens: [eu, ele], alterou: true };
+      }
+    }
     // comprovante de conta paga (aluguel, luz, internet): vai para o chat dar baixa na conta fixa ou no previsto,
     // não para "lançar gastos" (o lançamento vem do banco; lançar aqui duplicaria)
     if ((texto && !lido.querLancar) || (lido.comprovante && (!texto || !lido.querLancar))) {
@@ -364,15 +376,6 @@ async function lerEOferecer(
       let feito = "";
       if (lido.comprovante) {
         const c = lancarComprovante(lido.itens);
-        // comprovante + uma palavra que é categoria ("Alimentação"): põe o lançamento dele nessa categoria e pronto
-        const cat = categoriaDita(texto.replace(/^\[Respondendo[^\]]*?\]\s*/s, ""));
-        const feitoCat = cat ? comprovanteNaCategoria(c.ids, lido.itens, cat) : null;
-        if (feitoCat) {
-          const eu = gravar("user", `📷 Comprovante · ${texto}`);
-          const ele = gravar("assistant", feitoCat, { alterou: true });
-          return { mensagens: [eu, ele], alterou: true };
-        }
-        lembrarComprovante(c.ids);
         feito = [
           c.lancados.length ? `O app já lançou o gasto: ${c.lancados.map(linhaItem).join("; ")} (o lançamento do banco entra no lugar quando sincronizar).` : "",
           c.ja_lancados.length ? `Já estava lançado: ${c.ja_lancados.map(linhaItem).join("; ")}.` : "",
