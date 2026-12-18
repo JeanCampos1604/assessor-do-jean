@@ -1,6 +1,6 @@
 // Visão de caixa: quando o dinheiro realmente sai. Compra no cartão entra no vencimento da fatura,
 // não no dia da compra. Também gera os avisos mostrados ao abrir o app.
-import { db, chaveDescricao, getParam } from "./db.ts";
+import { db, chaveDescricao, getParam, cenarioRenda, salarioProjetado, salarioSemHE, soFechaComHE } from "./db.ts";
 import { categoriaExiste, categoriasFora, PENDENTE } from "./categorias.ts";
 import { pagaPeloNome, quantoPossoGastar, rendaMedia } from "./planejamento.ts";
 import { parcelamentos } from "./parcelas.ts";
@@ -420,17 +420,17 @@ function diaDoSalario(mes: string): number {
 
 /** O salário do mês no calendário: previsto até cair; caído (crédito de salário de pelo menos metade da base), mostra o que entrou. */
 function salarioDoMes(mes: string, hoje: string): Evento | null {
-  const base = Number(getParam("renda_mensal")) || 0;
+  const base = salarioProjetado();
   if (!(base > 0) || mes < mesDe(hoje)) return null;
   const creditos = db
     .prepare("SELECT valor, data FROM transacoes WHERE tipo = 'receita' AND categoria = 'salário' AND reembolso_de IS NULL AND data LIKE ? ORDER BY valor DESC")
     .all(`${mes}-%`) as { valor: number; data: string }[];
   const recebido = soma(creditos.map((x) => x.valor));
-  const caiu = recebido >= base * 0.5;
+  const caiu = recebido >= (salarioSemHE() || base) * 0.5;
   return {
     ref: "salario", mes, data: caiu ? creditos[0].data : dataNoMes(mes, diaDoSalario(mes)), tipo: "entrada", nome: "Salário", origem: "salario",
     valor: caiu ? recebido : base, pago: caiu,
-    detalhe: caiu ? "já caiu" : "previsão pelo salário base (sem hora extra)",
+    detalhe: caiu ? "já caiu" : cenarioRenda() === "com_he" ? "previsão pela média com hora extra" : "previsão pelo salário base (sem hora extra)",
   };
 }
 
@@ -457,7 +457,7 @@ function debitoPorMes(hoje: string): { mes: string; total: number }[] {
   return meses;
 }
 
-export const rendaBase = () => Number(getParam("renda_mensal")) || rendaMedia();
+export const rendaBase = () => salarioProjetado() || rendaMedia();
 
 function projecaoDoMes(mes: string, debito: number) {
   const cal = calendario(mes);
@@ -468,7 +468,7 @@ function projecaoDoMes(mes: string, debito: number) {
   const meta = Number(getParam("meta_poupanca")) || 0;
   const compromissos = cal.total;
   const folga = Math.round((entradas - compromissos - debito - meta) * 100) / 100;
-  return { mes, entradas, extras, compromissos, debito: Math.round(debito), meta, folga };
+  return { mes, entradas, extras, compromissos, debito: Math.round(debito), meta, folga, ...soFechaComHE(folga) };
 }
 
 export function resumoCartoes() {

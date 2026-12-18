@@ -337,6 +337,8 @@ main[aria-busy=true] section{opacity:.55;transition:opacity .2s}
 .pilha i{display:grid;place-items:center;color:#fff;font-size:11.5px;font-style:normal;font-weight:650;min-width:2px;overflow:hidden;white-space:nowrap}
 .aviso{display:flex;gap:10px;padding:12px 14px;border-radius:16px;background:var(--warn-soft);color:var(--tx);font-size:13px;margin-top:10px}
 .aviso svg{color:var(--warn);margin-top:1px}
+.so-he{display:flex;align-items:center;gap:6px;color:var(--warn);font-size:13px;font-weight:600;margin:2px 0}.so-he svg{width:14px;height:14px;flex:none}
+.seg-he{display:flex;width:100%;margin:2px 0 6px}.seg-he button{flex:1}
 .acoes{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;margin-top:18px}
 .comp{display:grid;grid-template-columns:minmax(90px,160px) 1fr auto;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--bd)}
 .comp:first-child{border-top:0}
@@ -1429,19 +1431,20 @@ function explicarGuardar(){const g=D.envelopes.guardar,falta=Math.max(g.a_guarda
     el("button",{class:"btn",style:"margin-top:12px",onclick:formGuardar},"Mudar o mínimo ou o salário base"))}
 function formGuardar(){
   const campo=v=>el("input",{type:"text",inputmode:"decimal",value:v?String(v).replace(".",","):""});
-  const min=campo(D.envelopes?.guardar.minimo??D.meta),sal=campo(D.renda);
+  const min=campo(D.envelopes?.guardar.minimo??D.meta),sal=campo(D.renda),salHE=campo(D.rendaComHE);
   const notas=el("textarea",{rows:"7",maxlength:"4000",style:"width:100%;border-radius:12px;border:1px solid var(--bd-2);background:var(--fundo-op);padding:10px;font:inherit;resize:vertical",placeholder:"Ex.: salário bruto R$ 4.200; média líquida com hora extra R$ 4.700; faculdade termina em jun/2027"});
   notas.value=D.perfilNotas||"";
   folha("Guardar, salário e perfil",el("div",{class:"formc"},
     el("label",{},"Guardar no mínimo por mês (R$)",min),
     el("label",{},"Salário base líquido, sem hora extra (R$)",sal),
-    el("p",{class:"mut",text:"É o que cai na conta sem hora extra, usado nos próximos meses. No mês atual vale o que entrou de verdade."}),
+    el("label",{},"Média líquida com hora extra (R$)",salHE),
+    el("p",{class:"mut",text:"Os próximos meses usam um dos dois, conforme a chave Com/Sem hora extra em Próximos meses. No mês atual vale o que entrou de verdade."}),
     el("label",{},"O que o assessor deve saber de você",notas),
     el("p",{class:"mut",text:"Bruto, benefícios, média com hora extra, quando uma conta acaba… O assessor usa isso em todas as contas e projeções."}),
-    el("button",{class:"btn pri",onclick:()=>tentar(async()=>{await gravar("/api/guardar",{minimo:min.value,salario:sal.value,notas:notas.value},"Salvo.");fecharFolha()})},"Salvar")))}
+    el("button",{class:"btn pri",onclick:()=>tentar(async()=>{await gravar("/api/guardar",{minimo:min.value,salario:sal.value,salario_he:salHE.value,notas:notas.value},"Salvo.");fecharFolha()})},"Salvar")))}
 function explicarFuturo(f){const e=f.entradas;
   explicar(nomeMes(f.mes),[
-    {rot:"Salário base",sub:"sem hora extra",v:e.salario,f:formGuardar},
+    {rot:"Salário",sub:f.cenario==="com_he"?"média com hora extra":"base, sem hora extra",v:e.salario,f:formGuardar},
     ...e.previstas.map(p=>({s:"+",rot:p.nome,sub:"entrada prevista · "+ddmm(p.data),v:p.valor})),
     e.caju&&{s:"+",rot:"Caju",v:e.caju},
     {s:"−",rot:"Contas fixas",v:f.fixas},
@@ -1451,11 +1454,20 @@ function explicarFuturo(f){const e=f.entradas;
     {s:"−",rot:"Guardar no mínimo",v:f.guardar.minimo,f:formGuardar}],
     {rot:f.sobra>=0?"Sobra: vai para guardar":"Falta",v:Math.abs(f.sobra),cor:f.sobra<0?"bad":"good"},
     (f.acabou?`${f.acabou.nomes.join(" e ")} ${f.acabou.nomes.length>1?"acabaram":"acabou"}: +${brl(f.acabou.valor)} por mês a partir daqui. `:"")+
-    (f.sobra<0?"Sem hora extra o mês não fecha: conte com a hora extra ou diminua um envelope até as parcelas acabarem.":"Hora extra e entradas a mais aumentam o que vai para guardar."))}
+    f.so_com_he?`Este mês só fecha por causa da hora extra: sem ela faltariam ${brl(-f.sobra_sem_he)}.`:
+    (f.sobra<0?(f.cenario==="com_he"?"Mesmo com a hora extra o mês não fecha: diminua um envelope até as parcelas acabarem.":"Sem hora extra o mês não fecha: conte com a hora extra ou diminua um envelope até as parcelas acabarem."):
+      (f.cenario==="com_he"?"Conta com a hora extra. Entradas a mais aumentam o que vai para guardar.":"Hora extra e entradas a mais aumentam o que vai para guardar.")))}
 const linhaFuturo=f=>el("button",{class:"env",style:"display:block;width:100%;text-align:left",onclick:()=>explicarFuturo(f)},
   el("div",{class:"l"},el("b",{text:nomeMes(f.mes)+" ›"}),el("span",{class:"resta",style:`color:var(--${f.sobra<0?"bad":"good"})`},f.sobra<0?"faltam ":"guardar ",dinheiro(Math.abs(f.sobra<0?f.sobra:f.guardar.a_guardar)))),
   f.acabou?el("span",{style:"display:block;color:var(--good);font-size:13px;font-weight:600",text:`${f.acabou.nomes.join(" e ")} ${f.acabou.nomes.length>1?"acabaram":"acabou"}: +${brl(f.acabou.valor)}/mês`}):null,
+  f.so_com_he?el("span",{class:"so-he"},ico("alerta"),`Só fecha com a hora extra: sem ela faltam ${brl(-f.sobra_sem_he)}`):null,
   el("span",{class:"mut",text:`entra ${brl(f.entradas.total)} · fixas ${brl(f.fixas)} · parcelas ${brl(f.parcelas)} · dia a dia ${brl(f.limites)}`}));
+// chave do cenário das projeções: com hora extra (padrão) ou sem
+function chaveCenario(){const atual=D.cenarioRenda||"com_he",op=(v,t)=>el("button",{type:"button","aria-pressed":String(atual===v),
+    onclick:()=>atual===v?null:tentar(async()=>{await gravar("/api/cenario",{cenario:v});if(CAL)await carregarCalendario()})},t);
+  return el("div",{class:"seg seg-he",role:"group","aria-label":"Salário das projeções"},op("com_he","Com hora extra"),op("sem_he","Sem hora extra"))}
+function avisoSoHE(fs){const so=(fs||[]).filter(f=>f.so_com_he);if(!so.length)return null;
+  return el("div",{class:"aviso"},ico("alerta"),el("span",{text:`${so.length>1?`${so.length} meses só fecham`:"1 mês só fecha"} por causa da hora extra (${so.map(f=>nomeMes(f.mes).split(" ")[0].toLowerCase()).join(", ")}). Sem ela, ${so.length>1?"faltariam":"faltaria"} ${so.map(f=>brl(-f.sobra_sem_he)).join(", ")}.`}))}
 
 function previstoEv(p){return{ref:"previsto:"+p.id,id:p.id,mes:p.data.slice(0,7),data:p.data,tipo:"saida",nome:p.nome,valor:p.valor,origem:"previsto",detalhe:"uma vez",pago:false}}
 function linhasPrevistos(pv){return pv.map(p=>el("button",{class:"ex-l",onclick:()=>abrirEvento(previstoEv(p))},el("span"),el("span",{class:"ex-r"},p.nome,el("small",{text:ddmm(p.data)+(p.categoria?" · "+cap(p.categoria):"")})),el("b",{class:"ex-v",text:brl(p.valor)}),el("span",{class:"lt-seta",text:"›"})))}
@@ -1516,7 +1528,8 @@ function explicarMes(p,cartao){
     {rot:"Entra",sub:p.extras?`renda + ${brl(p.extras)} de extras`:"sua renda",v:p.entradas,f:()=>explicarRenda(p.mes)},
     {s:"−",rot:"Contas e faturas que vencem",v:p.compromissos,f:()=>listaDoMes(p.mes)},
     {s:"−",rot:"Débito e Pix",sub:"média dos últimos 3 meses",v:p.debito,f:explicarDebito},
-    {s:"−",rot:"Guardar",v:p.meta}],{rot:p.folga>=0?"Sobra":"Falta",v:Math.abs(p.folga),cor:p.folga<0?"bad":"good"},nota)}
+    {s:"−",rot:"Guardar",v:p.meta}],{rot:p.folga>=0?"Sobra":"Falta",v:Math.abs(p.folga),cor:p.folga<0?"bad":"good"},
+    nota+(p.so_com_he?` Só fecha por causa da hora extra: sem ela faltariam ${brl(-p.sobra_sem_he)}.`:""))}
 
 // saldo das contas hoje + o que ainda entra − contas e faturas a pagar − débito/Pix esperado até o fim do mês
 function previstoFim(){
@@ -1568,6 +1581,7 @@ function abrirCartao(c){
       numero("Limite disponível",c.disponivel||0,null,()=>explicar("Limite disponível",[{rot:"Limite definido no banco",v:c.limite||0},{s:"−",rot:"Já usado",sub:"fatura aberta, fechada e parcelas futuras",v:c.usado||0}],{rot:"Disponível",v:c.disponivel||0},"O limite usado só volta quando a fatura é paga. Parcelas futuras já ocupam o limite."))),
     k.temRenda&&!c.limiteReal&&p&&p.folga<=0?el("div",{class:"aviso"},ico("alerta"),el("span",{text:`Em ${nomeMes(p.mes).toLowerCase()}, contas, faturas, débito e o valor a guardar já passam da renda em ${brl(-p.folga)}.`})):null,
     !k.temRenda?el("div",{class:"aviso"},ico("alerta"),el("span",{text:"Informe sua renda em Plano do mês para calcular quanto cabe."})):null,
+    p?.so_com_he?el("div",{class:"aviso"},ico("alerta"),el("span",{text:`Esse valor conta com a hora extra: sem ela, ${nomeMes(p.mes).toLowerCase()} fica ${brl(-p.sobra_sem_he)} no vermelho e não cabe nada no cartão.`})):null,
     el("p",{style:"margin-top:14px",text:`Fecha em ${ddmm(c.faturaAberta.fecha)} e vence em ${ddmm(c.faturaAberta.vencimento)}. Melhor dia de compra: ${ddmm(c.melhorDia)}.`}),
     c.faturaFechada?el("p",{class:"mut",text:`Fatura fechada a pagar: ${brl(c.faturaFechada.total)} em ${ddmm(c.faturaFechada.vencimento)}.`}):null,
     c.estimado?el("p",{class:"mut",style:"margin-top:6px",text:"O banco não informa o fechamento: estimei. Confira no app do banco."}):null,
@@ -1576,6 +1590,7 @@ function abrirCartao(c){
         detalhar("Fatura de "+nomeMes(c.faturaAberta.mes).toLowerCase(),l,l.reduce((t,x)=>t+(x.tipo==="despesa"?x.valor:-x.valor),0),l.length+" lançamentos")})},el("span",{class:"t",text:"Ver compras desta fatura"})),
       el("button",{type:"button",onclick:()=>formCartao(c)},el("span",{class:"t",text:"Ajustar dia de fechamento e vencimento"}))),
     D.futuros?.length?el("p",{class:"folha-sec",text:"Próximos meses"}):null,
+    avisoSoHE(D.futuros),
     ...(D.futuros||[]).map(linhaFuturo))}
 
 // ---------- transações ----------
@@ -1901,8 +1916,10 @@ function calendarioTela(){
       ...(lista.length?lista:[el("p",{class:"mut",text:"Nada previsto."})]),
       el("p",{class:"mut",style:"margin-top:12px",text:"Compras e assinaturas do cartão aparecem no dia em que a fatura vence."})),
     D.futuros?.length?cartaoBloco("Próximos meses",el("button",{class:"dir btn sm",onclick:formGuardar},"Ajustar"),
+      +D.rendaComHE>+D.renda?chaveCenario():null,
+      avisoSoHE(D.futuros),
       ...D.futuros.map(linhaFuturo),
-      el("p",{class:"mut",style:"margin-top:10px",text:`Com o salário base de ${brl(D.futuros[0].entradas.salario)}, sem hora extra. O que sobra vai para guardar.`})):null)}
+      el("p",{class:"mut",style:"margin-top:10px",text:`Com ${D.futuros[0].cenario==="com_he"&&+D.rendaComHE>+D.renda?"a média com hora extra":"o salário base, sem hora extra,"} de ${brl(D.futuros[0].entradas.salario)}. O que sobra vai para guardar.`})):null)}
 
 function formCartao(c){
   const f=el("input",{type:"text",inputmode:"numeric",value:String(c.fechamento)}),v=el("input",{type:"text",inputmode:"numeric",value:String(c.vencimento)});

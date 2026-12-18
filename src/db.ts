@@ -274,3 +274,20 @@ export function contasComSaldo() {
     c.pendente && c.saldo != null ? { ...c, saldo_banco: c.saldo, saldo: Math.round((c.saldo + c.pendente) * 100) / 100 } : { ...c, pendente: 0 },
   );
 }
+
+// ---------- salário nos meses que ainda não chegaram: com ou sem hora extra ----------
+/** líquido sem hora extra (renda_mensal) */
+export const salarioSemHE = () => Number(getParam("renda_mensal")) || 0;
+/** média líquida com hora extra; sem ela informada, é o próprio salário base */
+export const salarioComHE = () => Number(getParam("renda_com_he")) || salarioSemHE();
+/** cenário das projeções; padrão: com hora extra */
+export const cenarioRenda = (): "com_he" | "sem_he" => (getParam("cenario_renda") === "sem_he" ? "sem_he" : "com_he");
+/** o salário que as projeções usam */
+export const salarioProjetado = () => (cenarioRenda() === "com_he" ? salarioComHE() : salarioSemHE());
+/** quanto da projeção depende da hora extra (0 no cenário sem hora extra) */
+export const parteHoraExtra = () => (cenarioRenda() === "com_he" ? Math.max(salarioComHE() - salarioSemHE(), 0) : 0);
+/** mês que fecha no cenário com hora extra, mas não fecharia sem ela */
+export const soFechaComHE = (sobra: number) => {
+  const he = parteHoraExtra();
+  return he > 0 && sobra >= 0 && sobra - he < 0 ? { so_com_he: true, sobra_sem_he: Math.round((sobra - he) * 100) / 100 } : { so_com_he: false, sobra_sem_he: null };
+};

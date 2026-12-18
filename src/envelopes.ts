@@ -1,7 +1,7 @@
 // Envelopes: todo real que entra no mês ganha uma função (contas fixas, dia a dia por categoria, guardar).
 // A compra no cartão sai do envelope no dia da compra; a fatura é paga com o que os envelopes do mês anterior já separaram.
 // O que sobra sem função vai para guardar, além do mínimo combinado.
-import { db, getParam } from "./db.ts";
+import { db, getParam, salarioProjetado, soFechaComHE, cenarioRenda } from "./db.ts";
 import { calendario, previstosDoMes, somaMes } from "./caixa.ts";
 import { chavesFixas, listarFixas, quantoPossoGastar } from "./planejamento.ts";
 import { chaveDescricao } from "./db.ts";
@@ -14,8 +14,8 @@ const somar = (xs: number[]) => r2(xs.reduce((s, v) => s + v, 0));
 
 /** quanto guardar no mínimo todo mês (o resto do que sobra também vai para guardar) */
 export const guardarMinimo = () => Number(getParam("meta_poupanca")) || 0;
-/** salário sem hora extra: base dos meses que ainda não chegaram */
-export const salarioBase = () => Number(getParam("renda_mensal")) || 0;
+/** salário dos meses que ainda não chegaram, no cenário escolhido (com ou sem hora extra) */
+export const salarioBase = () => salarioProjetado();
 const cajuMensal = () => Number(getParam("caju_mensal")) || 0;
 
 /** aplicações menos resgates no mês */
@@ -156,6 +156,8 @@ export function envelopesFuturos(n = 3) {
       acabou: fim.get(mes) ?? null,
       guardar: { minimo, a_guardar: r2(minimo + Math.max(sobra, 0)) },
       sobra,
+      cenario: cenarioRenda(),
+      ...soFechaComHE(sobra),
     };
   });
 }

@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage } from "node:http";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { statSync } from "node:fs";
-import { contasComSaldo, db, getParam, setParam } from "./db.ts";
+import { cenarioRenda, contasComSaldo, db, getParam, setParam } from "./db.ts";
 import { alterarGrupo, categoriaExiste, categoriasFora, criarCategoria, listarCategorias, PENDENTE, removerCategoria, renomearCategoria } from "./categorias.ts";
 import { andamento, confirmar, conversar, conversarComImagem, limparConversa, listarConversa } from "./chat.ts";
 import { aprenderDetalhado, desaprender } from "./categorizacao.ts";
@@ -92,6 +92,8 @@ function dados(mes: string) {
     rendaEstimada: Math.round(plano.rendaMedia() * 100) / 100,
     meta: getParam("meta_poupanca") ?? "",
     perfilNotas: getParam("perfil_notas") ?? "",
+    rendaComHE: getParam("renda_com_he") ?? "",
+    cenarioRenda: cenarioRenda(),
   };
 }
 
@@ -182,7 +184,13 @@ const acoes: Record<string, (p: any) => unknown> = {
     }),
   // guardar no mínimo e salário base (sem hora extra), sem refazer o plano
   "/api/parcela/nome": (p) => nomearParcela(p),
-  "/api/guardar": ({ minimo, salario, notas }) => {
+  // cenário das projeções dos próximos meses: com ou sem hora extra
+  "/api/cenario": ({ cenario }) => {
+    if (cenario !== "com_he" && cenario !== "sem_he") throw new Error("Cenário inválido");
+    setParam("cenario_renda", cenario);
+    return { ok: true };
+  },
+  "/api/guardar": ({ minimo, salario, salario_he, notas }) => {
     const n = (v: unknown, nome: string) => {
       const x = Number(String(v).replace(/\./g, "").replace(",", "."));
       if (!Number.isFinite(x) || x < 0 || x > 1_000_000) throw new Error(`${nome} inválido`);
@@ -190,6 +198,7 @@ const acoes: Record<string, (p: any) => unknown> = {
     };
     if (minimo != null && minimo !== "") setParam("meta_poupanca", n(minimo, "Valor a guardar"));
     if (salario != null && salario !== "") setParam("renda_mensal", n(salario, "Salário base"));
+    if (salario_he != null) setParam("renda_com_he", salario_he === "" ? 0 : n(salario_he, "Média com hora extra"));
     if (typeof notas === "string") setParam("perfil_notas", notas.replace(/\r/g, "").slice(0, 4000));
     return { ok: true };
   },

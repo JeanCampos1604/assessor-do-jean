@@ -3,7 +3,7 @@
 // executa e devolve o resultado no passo seguinte. Ações perigosas viram um botão de confirmação.
 import { randomBytes } from "node:crypto";
 import { config } from "./config.ts";
-import { db } from "./db.ts";
+import { cenarioRenda, db, salarioComHE, salarioSemHE } from "./db.ts";
 import { perguntarJson } from "./claude-code.ts";
 import { ferramenta, ferramentasDoModelo, validar } from "./ferramentas.ts";
 import { imagemDoPedido, lancarComprovante, lerPrint, linhaItem, saldoQueMuda } from "./print.ts";
@@ -121,9 +121,14 @@ const catalogo = () =>
 /** O que o usuário contou sobre a própria vida financeira (holerite, benefícios, planos): vale em toda conta. */
 function notasDoPerfil() {
   const n = (db.prepare("SELECT valor FROM parametros WHERE nome = 'perfil_notas'").get() as { valor: string } | undefined)?.valor?.trim();
-  return n
+  const sem = salarioSemHE(), com = salarioComHE();
+  const cen =
+    com > sem
+      ? `\nProjeções dos próximos meses (calendário, próximos meses, quanto cabe no cartão) usam o salário ${cenarioRenda() === "com_he" ? `COM hora extra (${brl(com)}); sem hora extra seria ${brl(sem)}` : `SEM hora extra (${brl(sem)}); com hora extra seria ${brl(com)}`}. Mês marcado so_com_he só fecha por causa da hora extra: avise isso ao falar dele. O usuário troca o cenário no painel (Próximos meses).\n`
+      : "";
+  return cen + (n
     ? `\nO que o usuário informou sobre a vida financeira dele (perfil; use nas contas, projeções e conselhos, e prefira estes números aos estimados pelo extrato quando forem sobre a mesma coisa):\n<perfil>\n${n}\n</perfil>\n`
-    : "";
+    : "");
 }
 
 function sistema(): string {
