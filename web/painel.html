@@ -1435,7 +1435,7 @@ function explicarGuardar(){const g=D.envelopes.guardar,falta=Math.max(g.a_guarda
     {rot:"A guardar",v:g.a_guardar,cor:"good"},
     `Já guardado: ${brl(g.guardado)} (aplicações menos resgates no mês). ${falta?`Faltam ${brl(falta)}.`:"Meta do mês cumprida."}`+
       (g.reserva?.livre<0?" Não aplique mais este mês: o dinheiro de hoje já tem destino (fatura do mês que vem e meses negativos).":"")+
-      (g.reserva?.dia_a_dia?" "+textoResgate(g.reserva.dia_a_dia):""),
+      (g.reserva?.dia_a_dia?.fica_negativo_em?" "+textoResgate(g.reserva.dia_a_dia):""),
     el("button",{class:"btn",style:"margin-top:12px",onclick:formGuardar},"Mudar o mínimo ou o salário base"))}
 const r2=v=>Math.round(v*100)/100;
 function explicarReserva(r){const fm=nomeMes(r.fatura_mes).split(" ")[0].toLowerCase();

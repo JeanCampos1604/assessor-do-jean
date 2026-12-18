@@ -259,14 +259,18 @@ if (getParam("regras_v2") !== "1") {
 
 /**
  * Contas com o saldo de agora: o do banco vem da última sincronização, e o que foi lançado depois dela por comprovante
- * (origem print, na própria conta) ainda não está nele. saldo = do banco menos esses pagamentos; saldo_banco e
+ * (origem print, na própria conta) ou pela notificação do Nubank na conta ainda não está nele. saldo = do banco com essas
+ * entradas e saídas; saldo_banco e
  * pendente mostram a conta. Quando a sincronização trouxer o lançamento, o do comprovante some e o saldo novo já o tem.
  */
 export function contasComSaldo() {
   const l = db
     .prepare(
       `SELECT c.*, CASE WHEN c.tipo = 'BANK' THEN coalesce((SELECT sum(CASE WHEN t.tipo = 'despesa' THEN -t.valor ELSE t.valor END) FROM transacoes t
-         WHERE t.conta_id = c.id AND t.origem = 'print' AND t.criado_em > datetime(c.atualizado)), 0) ELSE 0 END pendente
+         WHERE t.criado_em > datetime(c.atualizado) AND (
+           (t.origem = 'print' AND t.conta_id = c.id)
+           -- notificação do Nubank na conta (não no cartão): o Atalho grava o nome da conta em "conta"
+           OR (t.origem = 'notificacao' AND t.conta_id = 'notif-nubank' AND t.conta = c.nome))), 0) ELSE 0 END pendente
        FROM contas c ORDER BY c.nome`,
     )
     .all() as { saldo: number | null; pendente: number }[];
