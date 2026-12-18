@@ -396,7 +396,8 @@ main[aria-busy=true] section{opacity:.55;transition:opacity .2s}
 @media (max-width:520px){
   .topo h1 small{display:none}
   .ctas{grid-template-columns:1fr;gap:8px}
-  #saldos .cta{flex-direction:row;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;border-radius:18px}
+  #saldos .cta{flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 10px;padding:12px 14px;border-radius:18px}
+  #saldos .cta .cta-nota{flex-basis:100%;margin-left:38px}
   #saldos .cta .cab{flex:1;min-width:0}
   #saldos .cta .saldo{font-size:18px}
   .card-cab #contasTotal,.card-cab #fatTotal{font-size:19px;flex-basis:100%;margin-left:0}
@@ -1343,7 +1344,7 @@ function inicio(){
       el("div",{class:"cab"},selo(c.nome),el("div",{},nomeConta(c.nome),atualizado(c.atualizado))),
       el("div",{class:"saldo",style:c.saldo<0?"color:var(--bad)":"",text:c.saldo==null?"—":brl(c.saldo)}),
       // pago por comprovante depois da última sincronização: o banco ainda não descontou
-      c.pendente?el("small",{class:"mut",style:"display:block",text:`banco mostra ${brl(c.saldo_banco)}; ${c.pendente<0?"já tirei "+brl(-c.pendente)+" pago depois":"somei "+brl(c.pendente)}`}):null),"Ver extrato da conta",()=>abrirExtrato(c)))),
+      c.pendente?el("small",{class:"mut cta-nota",style:"display:block",text:`banco mostra ${brl(c.saldo_banco)}; ${c.pendente<0?"já tirei "+brl(-c.pendente)+" pago depois":"somei "+brl(c.pendente)}`}):null),"Ver extrato da conta",()=>abrirExtrato(c)))),
       (()=>{const p=previstoFim();return el("button",{class:"env",style:"display:block;width:100%;text-align:left;margin-top:12px",onclick:explicarPrevisto},
         el("div",{class:"l"},el("b",{text:"Previsto em "+ddmm(p.fim)+" ›"}),el("span",{class:"resta",style:`color:var(--${p.v<0?"bad":"good"})`},p.v<0?"faltam ":"",dinheiro(Math.abs(p.v)))))})(),
       // investimentos ficam à parte: não entram no total das contas
