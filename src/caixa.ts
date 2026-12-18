@@ -461,8 +461,10 @@ export const rendaBase = () => salarioProjetado() || rendaMedia();
 
 function projecaoDoMes(mes: string, debito: number) {
   const cal = calendario(mes);
-  const mensais = new Set(previstosDoMes(mes).filter((p) => p.mensal && p.tipo === "receita").map((p) => `previsto:${p.id}`));
-  // entrada "todo mês" é o próprio salário informado; só soma as avulsas (13º, venda, reembolso)
+  // entrada "todo mês" que é o próprio salário já está no salário informado; as outras mensais (divisão do aluguel)
+  // entram separadas, junto com as avulsas (13º, venda, reembolso)
+  const ehSalario = (p: Previsto) => p.categoria === "salário" || /sal[aá]rio/i.test(p.nome);
+  const mensais = new Set(previstosDoMes(mes).filter((p) => p.mensal && p.tipo === "receita" && ehSalario(p)).map((p) => `previsto:${p.id}`));
   const extras = soma(cal.eventos.filter((e) => e.tipo === "entrada" && !mensais.has(e.ref) && e.origem !== "salario").map((e) => e.valor));
   const entradas = soma([rendaBase(), extras]);
   const meta = Number(getParam("meta_poupanca")) || 0;

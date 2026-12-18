@@ -1359,6 +1359,10 @@ const listaTx=(l,vazioTxt="Nenhum lançamento.")=>l.length?el("div",{class:"dia-
 const sec=t=>el("p",{class:"ex-sec",text:t});
 const sit=()=>D.situacao&&!D.situacao.erro?D.situacao:null;
 const extrasDoMes=m=>D.previstos.filter(p=>p.tipo==="receita"&&!p.mensal&&p.data.startsWith(m));
+// meses futuros: as avulsas + as entradas de todo mês que não são o salário (divisão do aluguel), como no cálculo do servidor
+const ehSalarioPrev=p=>p.categoria==="salário"||/sal[aá]rio/i.test(p.nome);
+const extrasProjetados=m=>[...extrasDoMes(m),...D.previstos.filter(p=>p.tipo==="receita"&&p.mensal&&!ehSalarioPrev(p)&&p.data.slice(0,7)<=m)
+  .map(p=>({...p,data:m+p.data.slice(7)}))];
 
 function explicarLivre(){const s=sit();
   if(!s){const g=D.transacoes.filter(t=>noGasto(t)&&!FORA.includes(t.categoria));
@@ -1477,12 +1481,15 @@ function listaGastoMes(){const s=sit(),ids=[...s.categorias,...(s.gastos_sem_lim
   const l=txDe(ids);folha("Gasto até agora · "+brl(soma(l)),el("p",{class:"mut",style:"margin-bottom:10px",text:"Os lançamentos que contam no gasto do mês. Toque para trocar a categoria."}),listaTx(l))}
 
 function explicarRenda(mes=D.mesAtual){
-  const base=D.caixa?.rendaBase||+D.renda||D.rendaEstimada||0,ex=extrasDoMes(mes);
+  const fut=mes>D.mesAtual,base=D.caixa?.rendaBase||+D.renda||D.rendaEstimada||0,ex=fut?extrasProjetados(mes):extrasDoMes(mes);
+  // mês futuro: o Caju fica fora dos dois lados (entrada e gasto do débito), como no cálculo do servidor
+  const cj=fut?0:(+D.caju||0);
   explicar("Quanto entra em "+nomeMes(mes).toLowerCase(),[
-    {rot:+D.renda?"Renda que você informou":"Renda estimada",sub:+D.renda?"em Plano do mês":"média do que entrou nos últimos 3 meses",v:base,f:()=>{fecharFolha();setTimeout(()=>{irPara("ajustes");mostrarPasso(2)},60)}},
-    ...ex.map(p=>({s:"+",rot:p.nome,sub:"entrada anotada para "+ddmm(p.data),v:p.valor,f:()=>abrirEvento({ref:"previsto:"+p.id,id:p.id,mes:p.data.slice(0,7),data:p.data,tipo:"entrada",nome:p.nome,valor:p.valor,origem:"previsto",detalhe:"uma vez",pago:false,semPago:true})})),
-    ...(+D.caju?[{s:"+",rot:"Caju",sub:"crédito do mês, informado no Plano do mês",v:+D.caju,f:()=>{fecharFolha();setTimeout(()=>{irPara("ajustes");mostrarPasso(2)},60)}}]:[])],
-    ex.length||+D.caju?{rot:"Total",v:base+ex.reduce((t,p)=>t+p.valor,0)+(+D.caju||0)}:null,"Toque na renda para mudar o valor.")}
+    {rot:+D.renda?"Salário":"Renda estimada",sub:+D.renda?(D.cenarioRenda==="com_he"&&+D.rendaComHE>+D.renda?"média com hora extra":"base, sem hora extra"):"média do que entrou nos últimos 3 meses",v:base,f:()=>{fecharFolha();setTimeout(()=>{irPara("ajustes");mostrarPasso(2)},60)}},
+    ...ex.map(p=>({s:"+",rot:p.nome,sub:(p.mensal?"todo mês · ":"entrada anotada para ")+ddmm(p.data),v:p.valor,f:()=>abrirEvento({ref:"previsto:"+p.id,id:p.id,mes:p.data.slice(0,7),data:p.data,tipo:"entrada",nome:p.nome,valor:p.valor,origem:"previsto",detalhe:"uma vez",pago:false,semPago:true})})),
+    ...(cj?[{s:"+",rot:"Caju",sub:"crédito do mês, informado no Plano do mês",v:+D.caju,f:()=>{fecharFolha();setTimeout(()=>{irPara("ajustes");mostrarPasso(2)},60)}}]:[])],
+    ex.length||cj?{rot:"Total",v:base+ex.reduce((t,p)=>t+p.valor,0)+cj}:null,
+    fut&&+D.caju?"O Caju não entra aqui: ele paga o que é gasto no Caju, que também fica fora da média do débito.":"Toque na renda para mudar o valor.")}
 
 function explicarDivisao(){const s=sit(),base=D.caixa?.rendaBase||+D.renda||D.rendaEstimada||0,ex=extrasDoMes(D.mesAtual).reduce((t,p)=>t+p.valor,0),
   fx=totalFixas(),meta=+D.meta||0,cj=+D.caju||0,lim=num(s.total.limite_variavel),livre=base+ex+cj-fx-meta;
