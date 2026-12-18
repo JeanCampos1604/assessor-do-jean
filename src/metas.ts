@@ -182,6 +182,10 @@ export function estadoMetas() {
   const agora = saldos(cotas());
   const doMes = cotas(mes);
   const p = plano((id) => Math.max(agora(id) - (doMes.get(id) ?? 0), 0));
+  // o plano do mês fica guardado na primeira vez que é calculado: no começo do mês seguinte,
+  // avisosMetas compara o que foi aplicado em cada meta com o que estava planejado
+  if (!getParam(`metas_plano_${mes}`))
+    setParam(`metas_plano_${mes}`, JSON.stringify({ a_guardar: p.a_guardar, metas: Object.fromEntries([...p.dist].filter(([, v]) => v > 0)) }));
   alocarAplicacoes(p.dist);
   const saldo = saldos(cotas());
   const aplicado = aplicadoNoMes(mes);
@@ -279,4 +283,34 @@ export function resumoMetas() {
     .filter((m) => m.tipo !== "investimento")
     .map((m) => `${m.nome}: ${brl(m.saldo)}${m.alvo ? ` de ${brl(m.alvo)} (${m.pct}%)` : ""}`)
     .join(" · ");
+}
+
+// ---------- aviso do mês: meta fora do plano ----------
+/**
+ * Nos 5 primeiros dias do mês, uma vez: o que foi aplicado no mês anterior em cada meta contra o plano
+ * daquele mês. Só avisa se alguma meta ficou abaixo de 90% do planejado; diz a nova previsão de cada uma.
+ */
+export function avisosMetas(): { chave: string; nivel: "atencao"; titulo: string; texto: string }[] {
+  if (Number(hoje().slice(8, 10)) > 5) return [];
+  const est = estadoMetas(); // também guarda o plano deste mês
+  const ant = somaMes(mesAtual(), -1);
+  const bruto = getParam(`metas_plano_${ant}`);
+  if (!bruto) return [];
+  const plan = JSON.parse(bruto) as { a_guardar: number; metas: Record<string, number> };
+  const aplic = cotas(ant);
+  const fora = est.metas
+    .map((m) => ({ m, planejado: plan.metas[String(m.id)] ?? 0, aplicado: r2(aplic.get(m.id) ?? 0) }))
+    .filter((x) => x.planejado >= 1 && x.aplicado < x.planejado * 0.9);
+  if (!fora.length) return [];
+  const linhas = fora.map(
+    (x) => `${x.m.nome}: aplicou ${brl(x.aplicado)} de ${brl(x.planejado)}${x.m.previsao && x.m.previsao !== "concluída" ? ` · no ritmo de agora chega em ${x.m.previsao}` : ""}`,
+  );
+  return [
+    {
+      chave: `metas:${ant}`,
+      nivel: "atencao",
+      titulo: `Metas fora do plano em ${nomeMes(ant)}`,
+      texto: `${linhas.join("; ")}. Este mês o plano é aplicar ${brl(est.a_guardar_mes)}.`,
+    },
+  ];
 }

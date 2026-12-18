@@ -115,6 +115,8 @@ CREATE TABLE IF NOT EXISTS pagos (ref TEXT NOT NULL, mes TEXT NOT NULL, PRIMARY 
   // dia = vencimento; dia_desconto = último dia para pagar `valor`; depois disso custa `valor_cheio`
   if (!fx.includes("dia_desconto")) db.exec("ALTER TABLE despesas_fixas ADD COLUMN dia_desconto INTEGER");
   if (!fx.includes("valor_cheio")) db.exec("ALTER TABLE despesas_fixas ADD COLUMN valor_cheio REAL");
+  // último mês em que a conta é cobrada (faculdade que termina): 'YYYY-MM'; nulo = sem fim
+  if (!fx.includes("ate")) db.exec("ALTER TABLE despesas_fixas ADD COLUMN ate TEXT");
 }
 
 // gasto/entrada prevista: categoria, cartão em que será pago e o lançamento real que a confirmou

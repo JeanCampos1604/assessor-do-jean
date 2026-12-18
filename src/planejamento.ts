@@ -74,18 +74,20 @@ const fixasAtivas = () =>
 
 export function listarFixas() {
   const fixas = db
-    .prepare("SELECT id, nome, valor, categoria, dia, chave, dia_desconto, valor_cheio FROM despesas_fixas WHERE ativa = 1 ORDER BY dia")
-    .all() as { id: number; nome: string; valor: number; categoria: string; dia: number | null; chave: string | null; dia_desconto: number | null; valor_cheio: number | null }[];
+    .prepare("SELECT id, nome, valor, categoria, dia, chave, dia_desconto, valor_cheio, ate FROM despesas_fixas WHERE ativa = 1 ORDER BY dia")
+    .all() as { id: number; nome: string; valor: number; categoria: string; dia: number | null; chave: string | null; dia_desconto: number | null; valor_cheio: number | null; ate: string | null }[];
   const { inicio, fim } = mesAtual();
+  // conta que já terminou (faculdade concluída) sai do total do mês
+  const ativas = fixas.filter((f) => !f.ate || f.ate >= inicio.slice(0, 7));
   const doMes = db
     .prepare("SELECT t.descricao, t.valor, coalesce(c.tipo = 'CREDIT', 0) cartao FROM transacoes t LEFT JOIN contas c ON c.id = t.conta_id WHERE t.origem <> 'caju' AND t.tipo = 'despesa' AND t.data BETWEEN ? AND ?")
     .all(inicio, fim) as { descricao: string; valor: number; cartao: number }[];
   const pagasChaves = new Set(doMes.map((t) => chaveDescricao(t.descricao)));
-  const total = fixas.reduce((s, f) => s + f.valor, 0);
+  const total = ativas.reduce((s, f) => s + f.valor, 0);
   return {
     total: brl(total),
     total_num: total,
-    itens: fixas.map((f) => ({
+    itens: ativas.map((f) => ({
       ...f,
       pago_este_mes:
         (f.chave ? pagasChaves.has(f.chave) : false) ||
@@ -108,14 +110,18 @@ export function salvarDesconto({ id, dia_desconto, valor_cheio, dia }: { id: unk
   return { ok: true };
 }
 
-export function salvarFixa(p: { id?: number; nome?: string; valor?: number; categoria?: string; dia?: number; chave?: string }) {
+export function salvarFixa(p: { id?: number; nome?: string; valor?: number; categoria?: string; dia?: number; chave?: string; ate?: string | null }) {
+  // ate: último mês de cobrança ('YYYY-MM'); "" tira o fim
+  if (p.ate != null && p.ate !== "" && !/^\d{4}-\d{2}$/.test(p.ate)) throw new Error("Último mês no formato AAAA-MM");
+  const ate = p.ate === "" ? null : (p.ate ?? undefined);
   // com id: atualiza a que já existe, só nos campos mandados (ex.: boleto do aluguel veio com outro valor)
   if (p.id) {
     const r = db
       .prepare("UPDATE despesas_fixas SET nome = COALESCE(?, nome), valor = COALESCE(?, valor), categoria = COALESCE(?, categoria), dia = COALESCE(?, dia), ativa = 1 WHERE id = ?")
       .run(p.nome ?? null, p.valor ?? null, p.categoria?.toLowerCase() ?? null, p.dia ?? null, p.id);
     if (!r.changes) throw new Error("despesa fixa não encontrada");
-    return { ok: true, atualizada: db.prepare("SELECT id, nome, valor, categoria, dia FROM despesas_fixas WHERE id = ?").get(p.id) };
+    if (ate !== undefined) db.prepare("UPDATE despesas_fixas SET ate = ? WHERE id = ?").run(ate, p.id);
+    return { ok: true, atualizada: db.prepare("SELECT id, nome, valor, categoria, dia, ate FROM despesas_fixas WHERE id = ?").get(p.id) };
   }
   if (!p.nome || p.valor == null || !p.categoria) throw new Error("para cadastrar uma nova, mande nome, valor e categoria");
   const chave = p.chave ?? chaveDescricao(p.nome);
@@ -174,20 +180,23 @@ export function detectarFixas() {
 
 // ---------- histórico ----------
 export function rendaMedia(): number {
+  // o salário de um mês cai no começo do seguinte: a janela são os últimos 4 meses (3 fechados + o atual)
+  // e a média usa os 3 mais recentes que têm salário no extrato (mês sem conta conectada não puxa para baixo).
   const meses = mesesFechados(3);
+  const { data } = agoraLocal();
   const FORA_DA_RENDA = foraDoConsumo();
-  // média só dos meses que têm renda: mês sem salário no extrato (conta ainda não conectada) não puxa para baixo.
-  // Crédito em cartão (fatura preenchida) é estorno, não renda.
-  const r = db
+  // crédito em cartão (fatura preenchida) é estorno, não renda
+  const porMes = db
     .prepare(
-      `SELECT COALESCE(AVG(total),0) media FROM (
-         SELECT SUM(valor) total FROM transacoes
-         WHERE tipo = 'receita' AND fatura IS NULL AND data BETWEEN ? AND ?
-           AND categoria NOT IN (${FORA_DA_RENDA.map(() => "?").join(",")})
-         GROUP BY substr(data, 1, 7))`,
+      `SELECT substr(data, 1, 7) mes, SUM(valor) total, MAX(categoria = 'salário') tem_salario FROM transacoes
+       WHERE tipo = 'receita' AND fatura IS NULL AND data BETWEEN ? AND ?
+         AND categoria NOT IN (${FORA_DA_RENDA.map(() => "?").join(",")})
+       GROUP BY substr(data, 1, 7) ORDER BY mes DESC`,
     )
-    .get(meses[0].inicio, meses[2].fim, ...FORA_DA_RENDA) as { media: number };
-  return r.media;
+    .all(meses[0].inicio, data, ...FORA_DA_RENDA) as { mes: string; total: number; tem_salario: number }[];
+  const comSalario = porMes.filter((m) => m.tem_salario).slice(0, 3);
+  const usados = comSalario.length ? comSalario : porMes.filter((m) => m.mes < data.slice(0, 7)).slice(0, 3);
+  return usados.length ? usados.reduce((s, m) => s + m.total, 0) / usados.length : 0;
 }
 
 /** Categorias de gasto: uma entrada numa delas é estorno ou reembolso e abate o gasto. */

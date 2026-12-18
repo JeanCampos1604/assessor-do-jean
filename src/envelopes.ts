@@ -120,7 +120,9 @@ export function envelopesFuturos(n = 3) {
   if (!orcamento.length) return [];
   const orc = new Set(orcamento.map((o) => o.categoria));
   const limites = somar(orcamento.map((o) => o.valor_mensal));
-  const fixas = listarFixas().total_num;
+  const itensFixas = listarFixas().itens;
+  // conta com fim (faculdade) sai dos meses depois do último
+  const fixasDoMes = (mes: string) => somar(itensFixas.filter((f) => !f.ate || f.ate >= mes).map((f) => f.valor));
   const minimo = guardarMinimo();
   const base = salarioBase();
   const caju = cajuMensal();
@@ -137,6 +139,7 @@ export function envelopesFuturos(n = 3) {
   return Array.from({ length: meses }, (_, i) => {
     const mes = somaMes(atual, i + 1);
     const noMes = parcelasNoMes(lista, mes);
+    const fixas = fixasDoMes(mes);
     const prev = previstosDoMes(mes);
     const entradasPrevistas = prev.filter((p) => p.tipo === "receita").map((p) => ({ nome: p.nome, valor: p.valor, data: p.data }));
     const gastosPrevistos = prev.filter((p) => p.tipo === "despesa" && !orc.has(p.categoria ?? "")).map((p) => ({ nome: p.nome, valor: p.valor, data: p.data }));

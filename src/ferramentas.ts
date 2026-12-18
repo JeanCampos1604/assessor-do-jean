@@ -347,7 +347,7 @@ export const ferramentas: Ferramenta[] = [
     rotulo: "Salvou conta fixa",
     escreve: true,
     description:
-      "Cadastra ou atualiza uma despesa fixa mensal. Para mudar uma que já existe (valor, dia do vencimento), mande o id dela (de listar_despesas_fixas) e só os campos que mudam. Para cadastrar, mande nome, valor e categoria (e a 'chave' devolvida por detectar_despesas_fixas, quando houver).",
+      "Cadastra ou atualiza uma despesa fixa mensal. Para mudar uma que já existe (valor, dia do vencimento), mande o id dela (de listar_despesas_fixas) e só os campos que mudam. Para cadastrar, mande nome, valor e categoria (e a 'chave' devolvida por detectar_despesas_fixas, quando houver). Conta que tem fim (faculdade, financiamento): ate = último mês de cobrança (AAAA-MM); \"\" tira o fim.",
     input_schema: () => ({
       type: "object",
       properties: {
@@ -357,6 +357,7 @@ export const ferramentas: Ferramenta[] = [
         categoria: categoria(),
         dia: { type: "integer", minimum: 1, maximum: 31 },
         chave: { type: "string", maxLength: 120 },
+        ate: { type: "string", pattern: "^([0-9]{4}-[0-9]{2})?$" },
       },
       required: [],
     }),
@@ -565,6 +566,18 @@ ferramentas.push(
       "Uma entrada que paga gastos (reembolso, adiantamento: 'recebi 500 para os almoços da semana'): quanto dela já abateu gastos (abatidos, com id, loja, data e valor), quanto sobra, e os gastos de 30 dias antes a 30 depois que ela ainda pode cobrir. Sem receita, lista as entradas dos últimos 60 dias com o que sobra de cada uma. Para abater, use ligar_reembolso (ou o valor exato com abater_valor).",
     input_schema: () => ({ type: "object", properties: { receita: id } }),
     exec: (i) => (i.receita ? vinc.encontroDeContas(i.receita) : { entradas: vinc.entradasParaEncontro() }),
+  },
+  {
+    name: "notas_do_perfil",
+    rotulo: "Atualizou o seu perfil",
+    escreve: true,
+    description:
+      "Guarda o que o usuário contar sobre a vida financeira dele e que não tem campo próprio (salário bruto, média com hora extra, benefícios, quando uma conta acaba, planos). As notas entram em toda conversa. Mande o texto completo novo (as notas atuais estão no <perfil> do sistema): acrescente ou corrija linhas, não apague o resto sem ele pedir.",
+    input_schema: () => ({ type: "object", properties: { notas: { type: "string", maxLength: 4000 } }, required: ["notas"] }),
+    exec: (i) => {
+      db.prepare("INSERT INTO parametros (nome, valor) VALUES ('perfil_notas', ?) ON CONFLICT(nome) DO UPDATE SET valor = excluded.valor").run(String(i.notas).slice(0, 4000));
+      return { ok: true };
+    },
   },
   {
     name: "ver_bolsos",

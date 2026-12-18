@@ -118,11 +118,20 @@ const catalogo = () =>
     argumentos: f.input_schema(),
   }));
 
+/** O que o usuário contou sobre a própria vida financeira (holerite, benefícios, planos): vale em toda conta. */
+function notasDoPerfil() {
+  const n = (db.prepare("SELECT valor FROM parametros WHERE nome = 'perfil_notas'").get() as { valor: string } | undefined)?.valor?.trim();
+  return n
+    ? `\nO que o usuário informou sobre a vida financeira dele (perfil; use nas contas, projeções e conselhos, e prefira estes números aos estimados pelo extrato quando forem sobre a mesma coisa):\n<perfil>\n${n}\n</perfil>\n`
+    : "";
+}
+
 function sistema(): string {
   const cats = listarCategorias();
   return `Você é o assessor financeiro pessoal do dono deste painel (finanças pessoais no Brasil). Fale em português do Brasil, em tom próximo e direto.
 
 Agora: ${agoraExtenso()} (fuso ${config.tz}). Datas de lançamento são YYYY-MM-DD.
+${notasDoPerfil()}
 
 Como você trabalha:
 - Você não acessa nada diretamente. A cada passo devolve um JSON: ou "chamadas" (ferramentas que o servidor vai executar, até 4 por passo, com "resposta" vazia), ou "resposta" (texto final ao usuário, com "chamadas" vazia).

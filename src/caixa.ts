@@ -121,10 +121,13 @@ export function salvarCartao(p: { id?: string; vencimento?: unknown; fechamento?
 // ---------- despesas fixas e previstos ----------
 interface Fixa {
   id: number; nome: string; valor: number; categoria: string; dia: number | null; chave: string | null;
-  dia_desconto: number | null; valor_cheio: number | null;
+  dia_desconto: number | null; valor_cheio: number | null; ate: string | null;
 }
 const fixasAtivas = () =>
-  db.prepare("SELECT id, nome, valor, categoria, dia, chave, dia_desconto, valor_cheio FROM despesas_fixas WHERE ativa = 1").all() as unknown as Fixa[];
+  db.prepare("SELECT id, nome, valor, categoria, dia, chave, dia_desconto, valor_cheio, ate FROM despesas_fixas WHERE ativa = 1").all() as unknown as Fixa[];
+
+/** A descrição do cartão às vezes vem com prefixo da maquininha ("Ifd*Ifood Club"): a chave da fixa pode estar no meio. */
+const contemChave = (desc: string, chave: string) => desc === chave || ` ${desc} `.includes(` ${chave} `);
 
 /** Fixas cobradas no cartão (assinaturas): chave da fixa -> id do cartão onde apareceu por último. */
 function fixasNoCartao(cartoes: Cartao[], hoje: string): Map<number, string> {
@@ -138,7 +141,8 @@ function fixasNoCartao(cartoes: Cartao[], hoje: string): Map<number, string> {
     .all(somaDias(hoje, -70), hoje, ...cartoes.map((c) => c.id)) as { descricao: string; conta_id: string }[];
   const porChave = new Map(tx.map((t) => [chaveDescricao(t.descricao), t.conta_id]));
   for (const f of fixasAtivas()) {
-    const conta = f.chave ? porChave.get(f.chave) : undefined;
+    const achada = f.chave ? [...porChave.keys()].reverse().find((k) => contemChave(k, f.chave!)) : undefined;
+    const conta = achada ? porChave.get(achada) : undefined;
     if (conta) out.set(f.id, conta);
   }
   return out;
@@ -283,9 +287,17 @@ function fatura(c: Cartao, mes: string, noCartao: Map<number, string>, hoje: str
   const fecha = dataFechamento(c, mes);
   // assinatura que ainda vai ser cobrada nesta fatura (só em fatura que ainda não fechou)
   if (fecha > hoje) {
-    const presentes = new Set(itens.map((t) => chaveDescricao(t.descricao)));
-    for (const f of fixasAtivas())
-      if (noCartao.get(f.id) === c.id && !presentes.has(f.chave!)) linhas.push({ nome: f.nome, valor: f.valor, data: fecha, previsto: true });
+    const presentes = itens.map((t) => chaveDescricao(t.descricao));
+    for (const f of fixasAtivas()) {
+      if (noCartao.get(f.id) !== c.id || presentes.some((k) => contemChave(k, f.chave!))) continue;
+      // conta com fim (faculdade): só entra se a cobrança que cai nesta fatura for até o último mês dela
+      if (f.ate) {
+        const antes = dataNoMes(somaMes(mes, -1), f.dia ?? 1);
+        const cobranca = faturaDaCompra(c, antes) === mes ? antes : dataNoMes(mes, f.dia ?? 1);
+        if (mesDe(cobranca) > f.ate) continue;
+      }
+      linhas.push({ nome: f.nome, valor: f.valor, data: fecha, previsto: true });
+    }
     for (const n of [-2, -1, 0]) {
       const mesCompra = somaMes(mes, n);
       for (const p of previstosDoMes(mesCompra))
@@ -331,6 +343,7 @@ export function calendario(mes: string) {
   const pagaFora = (f: { nome: string; valor: number }) => doMes.some((t) => !idsCartao.has(t.conta_id ?? "") && pagaPeloNome(f, t));
   const cobradas = new Set(doMes.filter((t) => idsCartao.has(t.conta_id ?? "")).map((t) => chaveDescricao(t.descricao)));
   for (const f of fixasAtivas()) {
+    if (f.ate && mes > f.ate) continue; // já terminou (faculdade concluída)
     // no cartão o valor já está dentro da fatura; só vira lembrete se for boleto com desconto, que exige ação
     const cartao = noCartao.has(f.id);
     if (mes < mesDe(hoje) || (cartao && !f.dia_desconto)) continue;

@@ -1430,11 +1430,15 @@ function explicarGuardar(){const g=D.envelopes.guardar,falta=Math.max(g.a_guarda
 function formGuardar(){
   const campo=v=>el("input",{type:"text",inputmode:"decimal",value:v?String(v).replace(".",","):""});
   const min=campo(D.envelopes?.guardar.minimo??D.meta),sal=campo(D.renda);
-  folha("Guardar e salário",el("div",{class:"formc"},
+  const notas=el("textarea",{rows:"7",maxlength:"4000",style:"width:100%;border-radius:12px;border:1px solid var(--bd-2);background:var(--fundo-op);padding:10px;font:inherit;resize:vertical",placeholder:"Ex.: salário bruto R$ 4.200; média líquida com hora extra R$ 4.700; faculdade termina em jun/2027"});
+  notas.value=D.perfilNotas||"";
+  folha("Guardar, salário e perfil",el("div",{class:"formc"},
     el("label",{},"Guardar no mínimo por mês (R$)",min),
-    el("label",{},"Salário base, sem hora extra (R$)",sal),
-    el("p",{class:"mut",text:"O salário base é usado nos próximos meses, que ainda não chegaram. No mês atual vale o que entrou de verdade."}),
-    el("button",{class:"btn pri",onclick:()=>tentar(async()=>{await gravar("/api/guardar",{minimo:min.value,salario:sal.value},"Salvo.");fecharFolha()})},"Salvar")))}
+    el("label",{},"Salário base líquido, sem hora extra (R$)",sal),
+    el("p",{class:"mut",text:"É o que cai na conta sem hora extra, usado nos próximos meses. No mês atual vale o que entrou de verdade."}),
+    el("label",{},"O que o assessor deve saber de você",notas),
+    el("p",{class:"mut",text:"Bruto, benefícios, média com hora extra, quando uma conta acaba… O assessor usa isso em todas as contas e projeções."}),
+    el("button",{class:"btn pri",onclick:()=>tentar(async()=>{await gravar("/api/guardar",{minimo:min.value,salario:sal.value,notas:notas.value},"Salvo.");fecharFolha()})},"Salvar")))}
 function explicarFuturo(f){const e=f.entradas;
   explicar(nomeMes(f.mes),[
     {rot:"Salário base",sub:"sem hora extra",v:e.salario,f:formGuardar},

@@ -91,6 +91,7 @@ function dados(mes: string) {
     metas: (() => { try { return metas.estadoMetas(); } catch (e) { console.error("metas:", e); return null; } })(),
     rendaEstimada: Math.round(plano.rendaMedia() * 100) / 100,
     meta: getParam("meta_poupanca") ?? "",
+    perfilNotas: getParam("perfil_notas") ?? "",
   };
 }
 
@@ -181,7 +182,7 @@ const acoes: Record<string, (p: any) => unknown> = {
     }),
   // guardar no mínimo e salário base (sem hora extra), sem refazer o plano
   "/api/parcela/nome": (p) => nomearParcela(p),
-  "/api/guardar": ({ minimo, salario }) => {
+  "/api/guardar": ({ minimo, salario, notas }) => {
     const n = (v: unknown, nome: string) => {
       const x = Number(String(v).replace(/\./g, "").replace(",", "."));
       if (!Number.isFinite(x) || x < 0 || x > 1_000_000) throw new Error(`${nome} inválido`);
@@ -189,6 +190,7 @@ const acoes: Record<string, (p: any) => unknown> = {
     };
     if (minimo != null && minimo !== "") setParam("meta_poupanca", n(minimo, "Valor a guardar"));
     if (salario != null && salario !== "") setParam("renda_mensal", n(salario, "Salário base"));
+    if (typeof notas === "string") setParam("perfil_notas", notas.replace(/\r/g, "").slice(0, 4000));
     return { ok: true };
   },
   // limites ajustados à mão: substitui o orçamento inteiro
