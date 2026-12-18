@@ -188,7 +188,12 @@ export function lancarComprovante(itens: ItemPrint[]) {
     const f = fixas.find((x) => pagaPeloNome(x, i));
     if (f) db.prepare("UPDATE transacoes SET categoria = ? WHERE id = ?").run(f.categoria, id);
   }
-  return { lancados: lancar, sem_conta: semConta, ja_lancados: [...itens.filter((i) => i.repetido), ...outraVia.keys()] };
+  // ids dos lançamentos do comprovante (os lançados agora e os que já tinham vindo por outra via)
+  const ids = [
+    ...lancar.map((i) => (db.prepare("SELECT id FROM transacoes WHERE external_id = ?").get(idPrint(i)) as { id: number } | undefined)?.id),
+    ...outraVia.values(),
+  ].filter((x): x is number => !!x);
+  return { lancados: lancar, sem_conta: semConta, ja_lancados: [...itens.filter((i) => i.repetido), ...outraVia.keys()], ids };
 }
 
 /** Executado só pelo botão Confirmar do chat. Não duplica: cada lançamento tem um id próprio. */

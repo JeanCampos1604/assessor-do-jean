@@ -16,6 +16,9 @@ import { pesquisar } from "./pesquisa.ts";
 import * as vinc from "./vinculos.ts";
 import * as bolsos from "./bolsos.ts";
 import * as notas from "./anotacoes.ts";
+import { registrarAplicacao } from "./aplicacoes.ts";
+import { saldoGrafico } from "./saldo.ts";
+import { fmtGuardar, fmtSaldo } from "./respostas.ts";
 
 type Schema = { type: "object"; properties: Record<string, any>; required?: string[] };
 export interface Ferramenta {
@@ -425,6 +428,34 @@ ferramentas.push(
 // ---------- metas (divisão do guardado, só no app) ----------
 const mesPrazo = { type: "string", pattern: "^\\d{4}-\\d{2}$", description: "Mês limite AAAA-MM" };
 ferramentas.push(
+  {
+    name: "ver_saldo_dia_a_dia",
+    rotulo: "Viu o saldo dia a dia",
+    description:
+      "Saldo da conta (bancos) de hoje até 45 dias: o de agora (já com o que entrou e saiu depois da sincronização), o menor saldo previsto e o dia, se fica negativo e quanto resgatar até quando, e as entradas e saídas grandes de cada dia. Respeita a chave com/sem hora extra. resposta_padrao é o resumo no formato certo.",
+    input_schema: () => ({ type: "object", properties: {} }),
+    exec: () => {
+      const g = saldoGrafico();
+      return {
+        resposta_padrao: fmtSaldo(),
+        saldo_hoje: g.saldo_hoje, minimo: g.minimo, dia_minimo: g.dia_minimo, fica_negativo_em: g.fica_negativo_em, resgatar: g.resgatar, ate: g.ate, cenario: g.cenario,
+        dias_com_movimento_grande: g.dias.filter((d) => d.entradas.length || d.saidas.length).map((d) => ({ data: d.data, saldo: d.saldo, entradas: d.entradas, saidas: d.saidas })),
+      };
+    },
+  },
+  {
+    name: "registrar_aplicacao",
+    rotulo: "Contou a aplicação",
+    escreve: true,
+    description:
+      "\"Apliquei X\": conta uma aplicação (caixinha, CDB, RDB) feita pelo usuário. Se o banco já trouxe uma aplicação desse valor no mês, só liga as duas; senão conta como aplicada (guardado do mês, metas e saldo da conta) até a sincronização trazer o lançamento, que entra no lugar sem duplicar. resposta_padrao é o resumo do quanto guardar.",
+    input_schema: () => ({
+      type: "object",
+      properties: { valor: { type: "number", exclusiveMinimum: 0, maximum: 1_000_000 }, data },
+      required: ["valor"],
+    }),
+    exec: (i) => ({ ...registrarAplicacao(i), resposta_padrao: fmtGuardar() }),
+  },
   {
     name: "ver_metas",
     rotulo: "Consultou as metas",

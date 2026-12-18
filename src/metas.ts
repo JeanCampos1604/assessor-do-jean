@@ -9,6 +9,7 @@ import { parcelamentos, parcelasNoMes } from "./parcelas.ts";
 import { envelopesDoMes, guardarMinimo } from "./envelopes.ts";
 import { somaMes } from "./caixa.ts";
 import { agoraLocal, brl } from "./util.ts";
+import { aplicacoesPendentes, encontrarAplicacoes } from "./aplicacoes.ts";
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS metas (
@@ -34,7 +35,12 @@ const nomeMes = (mes: string) =>
 interface Meta { id: number; nome: string; tipo: "reserva" | "objetivo" | "investimento"; alvo: number | null; prazo: string | null }
 
 /** total guardado de verdade: caixinhas e investimentos da última sincronização */
-const totalReal = () => r2((db.prepare("SELECT coalesce(sum(saldo), 0) s FROM investimentos").get() as { s: number }).s);
+// mais as aplicações contadas no chat depois da última atualização dos investimentos (o banco ainda não as mostra)
+const totalReal = () => {
+  const i = db.prepare("SELECT coalesce(sum(saldo), 0) s, max(atualizado) a FROM investimentos").get() as { s: number; a: string | null };
+  const desde = i.a ? new Date(i.a).toISOString().slice(0, 19).replace("T", " ") : "";
+  return r2(i.s + aplicacoesPendentes().filter((a) => a.criado_em > desde).reduce((s, a) => s + a.valor, 0));
+};
 
 /** custo de um mês: contas fixas, limites dos envelopes e parcelas deste mês (o Caju some junto com o emprego) */
 export function custoMensal() {
@@ -67,20 +73,19 @@ function garantir() {
   setParam("metas_inicio", hoje());
 }
 
-/** aplicações menos resgates do mês (o que entrou depois do dia em que as metas começaram) */
+/** aplicações menos resgates do mês (o mês inteiro, mesmo antes das metas começarem) e as aplicações do chat que o banco ainda não trouxe */
 function aplicadoNoMes(mes: string) {
-  const inicio = getParam("metas_inicio") ?? hoje();
   const r = db
-    .prepare("SELECT tipo, sum(valor) v FROM transacoes WHERE categoria = 'investimentos' AND data LIKE ? AND data > ? GROUP BY tipo")
-    .all(`${mes}-%`, inicio) as { tipo: string; v: number }[];
-  return r2(r.reduce((s, x) => s + (x.tipo === "despesa" ? x.v : -x.v), 0));
+    .prepare("SELECT tipo, sum(valor) v FROM transacoes WHERE categoria = 'investimentos' AND data LIKE ? GROUP BY tipo")
+    .all(`${mes}-%`) as { tipo: string; v: number }[];
+  return r2(r.reduce((s, x) => s + (x.tipo === "despesa" ? x.v : -x.v), 0) + aplicacoesPendentes(mes).reduce((s, a) => s + a.valor, 0));
 }
 
 /** cotas de cada meta (inicial + a parte de cada aplicação); `soDoMes` = só as aplicações daquele mês */
 function cotas(soDoMes?: string) {
   const c = new Map<number, number>();
   const rows = (soDoMes
-    ? db.prepare("SELECT meta_id, valor FROM metas_cotas WHERE origem LIKE ?").all(`tx:${soDoMes}:%`)
+    ? db.prepare("SELECT meta_id, valor FROM metas_cotas WHERE origem LIKE ? OR origem LIKE ?").all(`tx:${soDoMes}:%`, `man:${soDoMes}:%`)
     : db.prepare("SELECT meta_id, valor FROM metas_cotas").all()) as { meta_id: number; valor: number }[];
   for (const r of rows) c.set(r.meta_id, (c.get(r.meta_id) ?? 0) + r.valor);
   return c;
@@ -98,7 +103,11 @@ function alocarAplicacoes(dist: Map<number, number>) {
       `SELECT id, valor, substr(data, 1, 7) mes FROM transacoes t WHERE categoria = 'investimentos' AND tipo = 'despesa' AND data > ?
        AND NOT EXISTS (SELECT 1 FROM metas_cotas c WHERE c.origem = 'tx:' || substr(t.data, 1, 7) || ':' || t.id)`,
     )
-    .all(inicio) as { id: number; valor: number; mes: string }[];
+    .all(inicio) as { id: number; valor: number; mes: string; origem?: string }[];
+  // aplicação contada no chat, ainda sem o lançamento do banco: dividida agora; quando o banco trouxer, a parte passa a ser dele
+  for (const a of aplicacoesPendentes())
+    if (a.data > inicio && !db.prepare("SELECT 1 FROM metas_cotas WHERE origem = ?").get(`man:${a.data.slice(0, 7)}:${a.id}`))
+      novas.push({ id: a.id, valor: a.valor, mes: a.data.slice(0, 7), origem: `man:${a.data.slice(0, 7)}:${a.id}` });
   if (!novas.length) return;
   const plano = [...dist.entries()].filter(([, v]) => v > 0);
   const soma = plano.reduce((s, [, v]) => s + v, 0);
@@ -109,7 +118,7 @@ function alocarAplicacoes(dist: Map<number, number>) {
     .filter((d) => ativas.has(d.meta_id));
   const usar = db.prepare("UPDATE metas_destinos SET usado = usado + ? WHERE id = ?");
   for (const t of novas) {
-    const origem = `tx:${t.mes}:${t.id}`;
+    const origem = t.origem ?? `tx:${t.mes}:${t.id}`;
     // primeiro as sobras com destino escolhido (bolso fechado: "guardar na reserva"); o resto segue o plano
     const parte = new Map<number, number>();
     let resto = t.valor;
@@ -177,6 +186,7 @@ function plano(saldoInicio: (id: number) => number) {
 /** Tudo o que a tela e o chat precisam: cada meta com saldo, alvo, quanto aplicar este mês e a previsão. */
 export function estadoMetas() {
   garantir();
+  encontrarAplicacoes();
   const mes = mesAtual();
   // saldo no começo do mês = saldo de hoje menos o que já foi aplicado este mês (o plano não muda com cada aplicação)
   const agora = saldos(cotas());

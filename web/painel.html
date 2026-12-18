@@ -730,6 +730,15 @@ html.chat-travado,html.chat-travado body{overflow:hidden}
 .calg>small{text-align:center;color:var(--mut);font-size:11px;font-weight:700;padding-bottom:4px}
 .cdia{min-height:52px;border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-weight:600;background:var(--surface-2);min-width:0}
 .cdia small{font-size:10px;font-weight:700;color:var(--bad);white-space:nowrap}.cdia small.lembra{color:var(--warn)}.cdia small.ent{color:var(--good)}.cdia small.ok{color:var(--mut);text-decoration:line-through}
+.cdia .sd{font-size:9.5px;font-weight:700;padding:0 4px;border-radius:6px;line-height:15px;color:var(--good);background:var(--good-soft)}
+.cdia .sd.baixo{color:var(--warn);background:var(--warn-soft)}.cdia .sd.neg{color:var(--bad);background:var(--bad-soft)}.cdia .sd.real{opacity:.7}
+.saldo-res{display:flex;gap:8px;align-items:center;font-weight:650;margin:0 0 8px}.saldo-res svg{width:18px;height:18px;flex:none}
+.saldo-res.ok{color:var(--good)}.saldo-res.neg{color:var(--bad)}
+.gsaldo{width:100%;display:block;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+.gsaldo text{font-size:10.5px;fill:var(--mut);font-weight:600}.gsaldo .min text{fill:var(--tx);font-weight:700}
+.gleg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:6px;font-size:11.5px;color:var(--mut)}.gleg i{display:inline-block;width:14px;height:0;border-top:2px solid;vertical-align:middle;margin-right:4px}
+.gdica{min-height:44px;margin-top:8px;padding:8px 10px;border-radius:12px;background:var(--surface-2);font-size:13px;line-height:1.4}
+.gdica b{font-weight:700}.gdica .ent{color:var(--good)}.gdica .sai{color:var(--bad)}
 .cdia.hoje{box-shadow:inset 0 0 0 2px var(--ac)}.cdia[aria-pressed=true]{background:var(--ac-soft)}
 .cnav{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px}
 .cnav button{width:44px;height:44px;border-radius:14px;background:var(--surface-3);font-size:20px}
@@ -857,6 +866,7 @@ body:not([data-aba=trans]) .mesbox{display:none}
     <section id="visao" role="tabpanel">
       <div class="pilha-in">
         <div class="card livre" id="inLivre"><div class="esq" style="height:150px"></div></div>
+        <div class="card" id="cardSaldo" hidden><div class="card-cab"><h2>Saldo dia a dia</h2><span class="dir mut" id="saldoHoje"></span></div><div id="inSaldo"></div></div>
         <div class="card" id="cardParc" hidden><div class="card-cab"><h2>Parcelas</h2><span class="dir mut" id="parcTot"></span></div><div id="inParc"></div></div>
         <div class="card" id="cardMetas" hidden><div class="card-cab"><h2>Metas</h2><span class="dir mut" id="metasTot"></span></div><div id="inMetas"></div></div>
         <div class="card" id="cardContas"><div class="card-cab"><h2>Saldo por conta</h2><span class="dir mut" id="contasTotal"></span></div><div id="saldos"></div></div>
@@ -1297,6 +1307,7 @@ function inicio(){
     troca($("inParc"),...pc.lista.map(linhaParcela),
       fimTudo?el("p",{class:"mut",style:"margin-top:10px"},"Em ",el("b",{text:nomeMes(fimTudo.mes).toLowerCase()}),`, +${brl(pc.alivio.reduce((t,a)=>t+a.valor,0))} por mês livres.`):null)}
   metasCard();
+  saldoCard();
   if(topo)troca($("inLivre"),el("button",{class:"livre-bt",onclick:explicarLivre},...topo.filter(x=>x.tagName!=="BUTTON"),el("span",{class:"ver",text:s?"Entender este número ›":"Ver o que foi gasto ›"})),
     ...topo.filter(x=>x.tagName==="BUTTON"));
 
@@ -1926,6 +1937,89 @@ function formDesconto(f){
     el("label",{},"Dia do vencimento",venc),el("label",{},"Pagar com desconto até o dia",ate),el("label",{},"Valor sem desconto (R$)",cheio),
     el("button",{class:"btn pri",onclick:()=>tentar(async()=>{await gravar("/api/fixa/desconto",{id:f.id,dia:valorDigitado(venc.value),dia_desconto:valorDigitado(ate.value)||null,valor_cheio:valorDigitado(cheio.value)||null},"Salvo.");fecharFolha()})},"Salvar")))}
 
+// ---------- saldo dia a dia: gráfico de linha (real dos dias passados, previsto até 45 dias) ----------
+// saldo no fim de cada dia: o real até hoje e o previsto depois (calendário)
+const saldoDoDia=d=>{const g=D.saldoDias;if(!g)return null;if(d<g.hoje){const p=g.passado.find(x=>x.data===d);return p?{v:p.real,real:true}:null}
+  const f=g.dias.find(x=>x.data===d);return f?{v:f.saldo,real:false}:null};
+const corSaldo=v=>v<0?"neg":v<500?"baixo":"";
+function saldoCard(){const g=D.saldoDias,cd=$("cardSaldo");cd.hidden=!g;if(!g)return;
+  $("saldoHoje").textContent="hoje "+brl(g.saldo_hoje);
+  const dica=el("div",{class:"gdica",role:"status","aria-live":"polite"});
+  const neg=!!g.fica_negativo_em;
+  troca($("inSaldo"),
+    el("p",{class:"saldo-res "+(neg?"neg":"ok")},ico(neg?"alerta":"ok"),el("span",{text:g.resumo})),
+    // a mesma chave de Próximos meses: o saldo previsto muda com o salário
+    Number(D.rendaComHE)>0?el("div",{style:"margin:0 0 8px"},chaveCenario()):null,
+    el("div",{class:"gwrap"}),
+    el("div",{class:"gleg"},el("span",{},el("i",{style:"border-color:var(--ac)"}),"previsto"),el("span",{},el("i",{style:"border-color:var(--tx-2)"}),"real"),
+      g.passado.some(p=>p.previsto!=null)?el("span",{},el("i",{style:"border-color:var(--mut);border-top-style:dashed"}),"o que estava previsto"):null,
+      el("span",{},el("i",{style:"border-color:var(--bad)"}),"abaixo de zero")),
+    dica);
+  const wrap=$("inSaldo").querySelector(".gwrap");
+  const desenhar=()=>{wrap.replaceChildren(graficoSaldo(g,wrap.clientWidth||320,dica))};
+  desenhar();
+  // o tamanho do cartão muda com a tela (girar o celular): redesenha
+  if(!saldoCard.obs){saldoCard.obs=new ResizeObserver(()=>{const w=$("inSaldo").querySelector(".gwrap");if(w&&D.saldoDias&&Math.abs((w.firstChild?.getAttribute("width")|0)-w.clientWidth)>8)saldoCard()});}
+  saldoCard.obs.disconnect();saldoCard.obs.observe(wrap)}
+function graficoSaldo(g,W,dica){
+  const NS="http://www.w3.org/2000/svg",s=(t,a={},...f)=>{const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);f.forEach(x=>x&&e.appendChild(x));return e};
+  const H=200,pt=14,pb=22,pl=4,pr=4;
+  const passado=g.passado,fut=g.dias,todos=[...passado.map(p=>p.data),...fut.map(d=>d.data).filter(d=>d>g.hoje)];
+  const i0=Date.parse(todos[0]),n=(Date.parse(todos.at(-1))-i0)/864e5;
+  const vals=[0,...passado.map(p=>p.real),...passado.map(p=>p.previsto).filter(v=>v!=null),...fut.map(d=>d.saldo)];
+  let lo=Math.min(...vals),hi=Math.max(...vals);const pad=(hi-lo)*.08||100;lo-=lo<0?pad:0;hi+=pad;
+  const X=d=>pl+(Date.parse(d)-i0)/864e5/n*(W-pl-pr),Y=v=>pt+(hi-v)/(hi-lo)*(H-pt-pb),y0=Y(0);
+  const caminho=l=>l.map((p,i)=>(i?"L":"M")+X(p[0]).toFixed(1)+" "+Y(p[1]).toFixed(1)).join("");
+  const id="g"+Math.random().toString(36).slice(2,7);
+  const svg=s("svg",{class:"gsaldo",width:W,height:H,viewBox:`0 0 ${W} ${H}`,role:"img","aria-label":`Saldo previsto: ${g.resumo}. Menor saldo ${brl(g.minimo)} em ${ddmm(g.dia_minimo)}.`});
+  svg.appendChild(s("defs",{},s("clipPath",{id:id+"a"},s("rect",{x:0,y:0,width:W,height:Math.max(y0,0)})),s("clipPath",{id:id+"b"},s("rect",{x:0,y:y0,width:W,height:Math.max(H-y0,0)}))));
+  // grade: zero e o maior valor
+  svg.appendChild(s("line",{x1:0,x2:W,y1:y0,y2:y0,stroke:"var(--tx-2)","stroke-width":1,"stroke-dasharray":"3 3",opacity:.7}));
+  svg.appendChild(s("text",{x:W-pr,y:y0-4,"text-anchor":"end"},document.createTextNode("R$ 0")));
+  // meses: marca o dia 1
+  for(const d of todos.filter(d=>d.endsWith("-01")&&X(d)<W-28))svg.append(s("line",{x1:X(d),x2:X(d),y1:pt,y2:H-pb,stroke:"var(--bd-2)"}),s("text",{x:X(d)+3,y:H-6},document.createTextNode(mesCurto(d.slice(0,7)))));
+  // hoje
+  const xh=X(g.hoje);svg.append(s("line",{x1:xh,x2:xh,y1:pt,y2:H-pb,stroke:"var(--bd-2)","stroke-width":1}),s("text",{x:xh,y:H-6,"text-anchor":"middle"},document.createTextNode("hoje")));
+  // abaixo de zero: área vermelha
+  const fl=fut.map(d=>[d.data,d.saldo]);
+  if(fl.some(p=>p[1]<0))svg.appendChild(s("path",{d:caminho(fl)+`L${X(fl.at(-1)[0])} ${y0}L${X(fl[0][0])} ${y0}Z`,fill:"var(--bad-soft)","clip-path":`url(#${id}b)`}));
+  // o que estava previsto para os dias que passaram (tracejado), o real e o previsto daqui para a frente
+  const pp=passado.filter(p=>p.previsto!=null).map(p=>[p.data,p.previsto]);
+  if(pp.length>1)svg.appendChild(s("path",{d:caminho(pp),fill:"none",stroke:"var(--mut)","stroke-width":1.5,"stroke-dasharray":"4 3"}));
+  svg.appendChild(s("path",{d:caminho(passado.map(p=>[p.data,p.real])),fill:"none",stroke:"var(--tx-2)","stroke-width":2,"stroke-linejoin":"round"}));
+  svg.appendChild(s("path",{d:caminho(fl),fill:"none",stroke:"var(--ac)","stroke-width":2.4,"stroke-linejoin":"round","clip-path":`url(#${id}a)`}));
+  svg.appendChild(s("path",{d:caminho(fl),fill:"none",stroke:"var(--bad)","stroke-width":2.4,"stroke-linejoin":"round","clip-path":`url(#${id}b)`}));
+  // entradas e saídas grandes
+  for(const d of fut)if(d.entradas.length||d.saidas.length){const ent=d.entradas.reduce((t,x)=>t+x.valor,0)>=d.saidas.reduce((t,x)=>t+x.valor,0);
+    svg.appendChild(s("circle",{cx:X(d.data),cy:Y(d.saldo),r:4.5,fill:ent?"var(--good)":"var(--warn)",stroke:"var(--surface)","stroke-width":1.5}))}
+  // ponto mais baixo
+  const xm=X(g.dia_minimo),ym=Y(g.minimo),rotulo=`menor ${brl(g.minimo)} · ${ddmm(g.dia_minimo)}`,esq=xm>W*.62;
+  svg.appendChild(s("g",{class:"min"},s("circle",{cx:xm,cy:ym,r:5.5,fill:g.minimo<0?"var(--bad)":"var(--ac)",stroke:"var(--surface)","stroke-width":2}),
+    // embaixo do ponto, ou em cima quando bateria no rótulo "R$ 0"
+    s("text",{x:esq?xm-8:xm+8,y:ym+14>y0-16&&ym<y0?ym-9:Math.min(ym+14,H-pb-4),"text-anchor":esq?"end":"start"},document.createTextNode(rotulo))));
+  // toque/arrasto: o dia mais perto, com o que entra e sai nele
+  const guia=s("line",{y1:pt,y2:H-pb,stroke:"var(--tx-2)","stroke-width":1,opacity:0}),ponto=s("circle",{r:5,fill:"var(--surface)",stroke:"var(--tx)","stroke-width":2,opacity:0});
+  svg.append(guia,ponto);
+  const linhaDia=d=>{const f=fut.find(x=>x.data===d),p=passado.find(x=>x.data===d);
+    if(f&&d>=g.hoje){const itens=[...f.entradas.map(x=>el("span",{class:"ent",text:`+${brl(x.valor)} ${x.nome}`})),...f.saidas.map(x=>el("span",{class:"sai",text:`−${brl(x.valor)} ${x.nome}`}))];
+      return[f.saldo,el("div",{},el("b",{text:`${ddmm(d)} · ${brl(f.saldo)}`}),el("span",{class:"mut",text:" previsto no fim do dia"})),
+        ...itens.map(i=>el("div",{},i)),Math.abs(f.outros)>=0.5?el("div",{class:"mut",text:`${f.outros<0?"−":"+"}${brl(Math.abs(f.outros))} gastos do dia a dia e menores`}):null]}
+    if(p)return[p.real,el("div",{},el("b",{text:`${ddmm(d)} · ${brl(p.real)}`}),el("span",{class:"mut",text:" real"})),p.previsto!=null?el("div",{class:"mut",text:`Estava previsto ${brl(p.previsto)} (${p.real>=p.previsto?"+":"−"}${brl(Math.abs(p.real-p.previsto))})`}):null];
+    return null};
+  const mostrar=d=>{const r=linhaDia(d);if(!r)return;const[v,...linhas]=r;
+    guia.setAttribute("x1",X(d));guia.setAttribute("x2",X(d));guia.setAttribute("opacity",.5);ponto.setAttribute("cx",X(d));ponto.setAttribute("cy",Y(v));ponto.setAttribute("opacity",1);
+    dica.replaceChildren(...linhas.filter(Boolean))};
+  const diaEm=ev=>{const b=svg.getBoundingClientRect(),x=(ev.clientX-b.left)/b.width*W,k=Math.round((x-pl)/(W-pl-pr)*n);
+    const t=new Date(i0+Math.max(0,Math.min(n,k))*864e5);return t.toISOString().slice(0,10)};
+  // marcador mais perto (até 10 px) ganha do dia exato: fácil de acertar com o dedo
+  const alvo=ev=>{const d=diaEm(ev),b=svg.getBoundingClientRect(),x=(ev.clientX-b.left)/b.width*W;
+    const perto=fut.filter(f=>f.entradas.length||f.saidas.length).map(f=>({d:f.data,dx:Math.abs(X(f.data)-x)})).sort((a,c)=>a.dx-c.dx)[0];
+    return perto&&perto.dx<=10?perto.d:d};
+  svg.addEventListener("pointerdown",ev=>mostrar(alvo(ev)));
+  svg.addEventListener("pointermove",ev=>{if(ev.buttons||ev.pointerType==="mouse")mostrar(alvo(ev))});
+  // começa mostrando o dia mais baixo
+  dica.replaceChildren(el("span",{class:"mut",text:"Toque no gráfico para ver o dia. "}),el("span",{text:`O menor saldo previsto é ${brl(g.minimo)} em ${ddmm(g.dia_minimo)}.`}));
+  return svg}
 async function carregarCalendario(){calMes=calMes||D.mesAtual;CAL=await api("/api/calendario?mes="+calMes);calendarioTela()}
 function calendarioTela(){
   const c=CAL,[a,m]=c.mes.split("-").map(Number),vazios=new Date(a,m-1,1).getDay(),dias=diasNoMes(c.mes);
@@ -1940,7 +2034,8 @@ function calendarioTela(){
     grade.push(el("button",{class:"cdia"+(data===c.hoje?" hoje":""),"aria-pressed":calDia===data,"aria-label":`Dia ${d}`+(evs.length?`, ${evs.length} lançamentos`:""),
       onclick:()=>{calDia=calDia===data?null:data;calendarioTela()}},String(d),
       lembra.length?el("small",{class:"lembra",text:"pagar"}):null,
-      sai.length?el("small",{class:sai.every(e=>e.pago)?"ok":"",text:curto(tot(sai))}):null,(()=>{const v=tot(entra.filter(e=>!e.pago))+(c.recebidas||[]).filter(r=>r.data===data).reduce((s,r)=>s+r.valor,0);return v>0?el("small",{class:"ent",text:"+"+curto(v)}):null})()))}
+      sai.length?el("small",{class:sai.every(e=>e.pago)?"ok":"",text:curto(tot(sai))}):null,
+      (()=>{const sd=saldoDoDia(data);return sd?el("small",{class:"sd "+corSaldo(sd.v)+(sd.real?" real":""),title:(sd.real?"Saldo real":"Saldo previsto")+" no fim do dia: "+brl(sd.v),text:(sd.v<0?"−":"")+curto(Math.abs(sd.v))}):null})(),(()=>{const v=tot(entra.filter(e=>!e.pago))+(c.recebidas||[]).filter(r=>r.data===data).reduce((s,r)=>s+r.valor,0);return v>0?el("small",{class:"ent",text:"+"+curto(v)}):null})()))}
   const lista=c.eventos.filter(e=>!calDia||e.data===calDia).map(evLinha);
   troca($("pCal"),el("div",{class:"card"},
       el("div",{class:"cnav"},el("button",{"aria-label":"Mês anterior",onclick:mudar(-1)},"‹"),el("h2",{text:nomeMes(c.mes)}),el("button",{"aria-label":"Próximo mês",onclick:mudar(1)},"›")),

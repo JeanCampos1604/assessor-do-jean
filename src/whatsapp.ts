@@ -8,7 +8,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import { db, getParam, setParam } from "./db.ts";
-import { confirmar, conversar, conversarComImagem } from "./chat.ts";
+import { andamento, confirmar, conversar, conversarComImagem } from "./chat.ts";
 import { agoraLocal, log } from "./util.ts";
 import { MAX_SEGUNDOS, transcrever, transcricaoLigada } from "./transcricao.ts";
 
@@ -208,20 +208,72 @@ async function baixarImagem(id: string) {
   return `data:${m.tipo || "image/jpeg"};base64,${m.bytes.toString("base64")}`;
 }
 
-/** Áudio: vira texto no servidor e segue como mensagem escrita; a resposta mostra o que foi entendido. */
-async function tratarAudio(id: string, cit = "") {
-  if (!transcricaoLigada()) return enviarTexto("Ainda não consigo ouvir áudio. Escreva ou mande um print.");
+/** Áudio: vira texto no servidor e segue como mensagem escrita (a resposta mostra o que foi entendido). null = já respondeu. */
+async function ouvirAudio(id: string): Promise<string | null> {
+  if (!transcricaoLigada()) return (await enviarTexto("❓ Ainda não consigo ouvir áudio. Escreva ou mande um print."), null);
   // nota de voz do WhatsApp (opus) tem uns 2 KB por segundo: 1,5 MB passa bem dos 3 minutos
   const { bytes } = await baixarMidia(id, 1_500_000).catch((e) => {
     if ((e as any).grande) throw new Error(`O áudio é longo demais. Mande até ${MAX_SEGUNDOS / 60} minutos.`);
     throw e;
   });
   const texto = await transcrever(bytes);
-  if (!texto) return enviarTexto("Não entendi o áudio. Pode repetir ou escrever?");
-  const r = await conversar(`${cit}🎤 ${texto}`);
-  const ele = r.mensagens.find((m) => m.papel === "assistant");
-  if (ele) ele.texto = `🎤 _"${texto.slice(0, 300)}${texto.length > 300 ? "…" : ""}"_\n\n${ele.texto}`;
-  return responder(r);
+  if (!texto) return (await enviarTexto("❓ Não entendi o áudio. Pode repetir ou escrever?"), null);
+  return texto;
+}
+
+// ---------- várias mensagens seguidas = um pedido só ----------
+// O WhatsApp entrega cada balão separado ("Alimentação" e o print do comprovante, ou duas frases seguidas):
+// espera JUNTAR segundos depois da última e atende tudo junto. Chegou mais enquanto responde? Entra no próximo lote.
+export const JUNTAR = Number(process.env.WHATSAPP_JUNTAR_MS ?? 20_000);
+interface Item { cit: string; texto?: string; imagem?: string; audio?: string }
+const fila: Item[] = [];
+let espera: ReturnType<typeof setTimeout> | null = null;
+let atendendo = false;
+
+function enfileirar(i: Item) {
+  fila.push(i);
+  if (espera) clearTimeout(espera);
+  espera = setTimeout(() => {
+    espera = null;
+    descarregar().catch((e) => log("whatsapp:", (e as Error).message));
+  }, JUNTAR);
+}
+
+/** Junta o lote num pedido: textos e áudios na ordem, a citação da primeira que citou e o primeiro print. */
+export function juntar(lote: Item[]) {
+  const cit = lote.find((i) => i.cit)?.cit ?? "";
+  const textos = lote.map((i) => (i.audio ? `🎤 ${i.audio}` : i.texto ?? "")).map((t) => t.trim()).filter(Boolean);
+  const imagens = lote.filter((i) => i.imagem).map((i) => i.imagem!);
+  const ouvido = lote.filter((i) => i.audio).map((i) => i.audio!).join(" ");
+  return { cit, texto: textos.join("\n"), imagens, ouvido };
+}
+
+async function descarregar() {
+  if (atendendo || !fila.length) return;
+  atendendo = true;
+  try {
+    // o painel pode estar respondendo outra conversa: espera terminar (até 3 min), sem mandar "ainda estou respondendo"
+    for (let t = 0; andamento.ativo && t < 180; t++) await new Promise((r) => setTimeout(r, 1000));
+    const { cit, texto, imagens, ouvido } = juntar(fila.splice(0));
+    try {
+      const eco = (r: Awaited<ReturnType<typeof conversar>>) => {
+        const ele = r.mensagens.find((m) => m.papel === "assistant");
+        if (ele && ouvido) ele.texto = `🎤 _"${ouvido.slice(0, 300)}${ouvido.length > 300 ? "…" : ""}"_\n\n${ele.texto}`;
+        return r;
+      };
+      if (imagens.length) {
+        await responder(eco(await conversarComImagem({ imagem: imagens[0], texto: cit + texto })));
+        for (const im of imagens.slice(1)) await responder(await conversarComImagem({ imagem: im, texto: cit }));
+      } else if (texto) await responder(eco(await conversar(cit + texto)));
+    } catch (e) {
+      log("whatsapp:", (e as Error).message);
+      await enviarTexto(mensagemDeErro(e)).catch(() => {});
+    }
+  } finally {
+    atendendo = false;
+    // chegou mais enquanto respondia e o tempo de juntar já passou: atende agora
+    if (fila.length && !espera) descarregar().catch((e) => log("whatsapp:", (e as Error).message));
+  }
 }
 
 // mensagem do Atalho da meia-noite: só mantém a conversa aberta (avisos grátis), sem resposta
@@ -248,7 +300,7 @@ async function responder(r: { mensagens: { papel: string; texto: string; confirm
 
 const mensagemDeErro = (e: unknown) => {
   const m = (e as Error).message;
-  return (e as any).status === 409 ? "Ainda estou respondendo a mensagem anterior. Já te respondo." : `Não deu certo: ${m}`;
+  return `⚠️ Não deu certo: ${m}`;
 };
 
 // número do dono para mostrar: 5511912345678 -> +55 11 91234-5678
@@ -281,9 +333,12 @@ async function tratar(m: any) {
     if (m.type === "text" && SILENCIOSA.test(String(m.text?.body ?? ""))) return log("whatsapp: conversa mantida aberta (mensagem silenciosa)");
     // resposta citando uma mensagem do Assessor (ex.: o aviso de um gasto): o chat recebe qual era
     const cit = citada(m.context?.id);
-    if (m.type === "text") return await responder(await conversar(cit + String(m.text?.body ?? "")));
-    if (m.type === "audio") return await tratarAudio(String(m.audio?.id), cit);
-    if (m.type === "image") return await responder(await conversarComImagem({ imagem: await baixarImagem(String(m.image?.id)), texto: cit + (m.image?.caption ?? "") }));
+    if (m.type === "text") return enfileirar({ cit, texto: String(m.text?.body ?? "") });
+    if (m.type === "audio") {
+      const ouvido = await ouvirAudio(String(m.audio?.id));
+      return ouvido ? enfileirar({ cit, audio: ouvido }) : undefined;
+    }
+    if (m.type === "image") return enfileirar({ cit, imagem: await baixarImagem(String(m.image?.id)), texto: String(m.image?.caption ?? "") });
     if (m.type === "interactive" && m.interactive?.type === "button_reply") {
       const [acao, token] = String(m.interactive.button_reply.id).split(/:(.*)/s);
       const r = await confirmar({ token, aceitar: acao === "sim" });

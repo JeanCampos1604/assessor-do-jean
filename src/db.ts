@@ -95,6 +95,13 @@ CREATE TABLE IF NOT EXISTS contas (
   limite REAL, disponivel REAL, atualizado TEXT
 );
 CREATE TABLE IF NOT EXISTS investimentos (id TEXT PRIMARY KEY, nome TEXT NOT NULL, saldo REAL NOT NULL, atualizado TEXT);
+-- "apliquei X" no chat: conta como aplicado até a sincronização trazer o lançamento (tx_id), que entra no lugar
+CREATE TABLE IF NOT EXISTS aplicacoes_manuais (
+  id INTEGER PRIMARY KEY, valor REAL NOT NULL, data TEXT NOT NULL, conta_id TEXT,
+  criado_em TEXT NOT NULL DEFAULT (datetime('now')), tx_id INTEGER
+);
+-- o último saldo previsto para cada dia (fim do dia), antes de ele chegar: para comparar com o real
+CREATE TABLE IF NOT EXISTS saldo_previsto (dia TEXT PRIMARY KEY, saldo REAL NOT NULL, em TEXT NOT NULL DEFAULT (datetime('now')));
 `);
 
 // planejamento de caixa: ajustes de cartão, entradas e contas previstas, pagamentos marcados à mão
@@ -259,8 +266,8 @@ if (getParam("regras_v2") !== "1") {
 
 /**
  * Contas com o saldo de agora: o do banco vem da última sincronização, e o que foi lançado depois dela por comprovante
- * (origem print, na própria conta) ou pela notificação do Nubank na conta ainda não está nele. saldo = do banco com essas
- * entradas e saídas; saldo_banco e
+ * (origem print, na própria conta), pela notificação do Nubank na conta ou pela aplicação contada no chat ainda não está
+ * nele. saldo = do banco com essas entradas e saídas; saldo_banco e
  * pendente mostram a conta. Quando a sincronização trouxer o lançamento, o do comprovante some e o saldo novo já o tem.
  */
 export function contasComSaldo() {
@@ -270,7 +277,10 @@ export function contasComSaldo() {
          WHERE t.criado_em > datetime(c.atualizado) AND (
            (t.origem = 'print' AND t.conta_id = c.id)
            -- notificação do Nubank na conta (não no cartão): o Atalho grava o nome da conta em "conta"
-           OR (t.origem = 'notificacao' AND t.conta_id = 'notif-nubank' AND t.conta = c.nome))), 0) ELSE 0 END pendente
+           OR (t.origem = 'notificacao' AND t.conta_id = 'notif-nubank' AND t.conta = c.nome))), 0)
+         -- aplicação contada pelo chat ("apliquei 500") que o banco ainda não trouxe: o dinheiro já saiu da conta
+         - coalesce((SELECT sum(a.valor) FROM aplicacoes_manuais a WHERE a.tx_id IS NULL AND a.conta_id = c.id AND a.criado_em > datetime(c.atualizado)), 0)
+         ELSE 0 END pendente
        FROM contas c ORDER BY c.nome`,
     )
     .all() as { saldo: number | null; pendente: number }[];

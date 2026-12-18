@@ -11,6 +11,7 @@ import { aprenderDetalhado, desaprender } from "./categorizacao.ts";
 import * as plano from "./planejamento.ts";
 import * as caixa from "./caixa.ts";
 import { envelopesDoMes, envelopesFuturos } from "./envelopes.ts";
+import { saldoGrafico } from "./saldo.ts";
 import { nomearParcela } from "./parcelas.ts";
 import * as push from "./notificacoes.ts";
 import * as whats from "./whatsapp.ts";
@@ -64,6 +65,14 @@ function dados(mes: string) {
     situacao: orcamentos.length ? plano.quantoPossoGastar() : null,
     envelopes: orcamentos.length ? envelopesDoMes() : null,
     futuros: envelopesFuturos(3),
+    saldoDias: (() => {
+      try {
+        return saldoGrafico();
+      } catch (e) {
+        log("saldo dia a dia:", (e as Error).message);
+        return null;
+      }
+    })(),
     fixas: plano.listarFixas().itens,
     candidatas: plano.detectarFixas(),
     renda: getParam("renda_mensal") ?? "",
